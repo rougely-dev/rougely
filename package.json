@@ -8,8 +8,8 @@
     "dev:web": "EXPO_NO_TELEMETRY=1 expo start --port 4000 --host lan",
     "scraper": "bun run server/scraper.ts",
     "build:web": "expo export --platform web",
-    "build:server": "bun build server/standalone.ts --target=node --outfile=server-dist/standalone.js",
-    "build": "bun run build:web && bun run build:server",
+    "build:server": "esbuild server/standalone.ts --bundle --platform=node --target=node20 --format=esm --outfile=server-dist/standalone.js",
+    "build": "npm run build:web && npm run build:server",
     "start": "node server-dist/standalone.js",
     "typecheck": "tsc --noEmit"
   },
@@ -53,6 +53,7 @@
     "@babel/core": "^7.25.2",
     "@types/bun": "^1.4.5",
     "@types/react": "~19.1.10",
+    "esbuild": "^0.28.2",
     "typescript": "~5.9.2"
   }
 }

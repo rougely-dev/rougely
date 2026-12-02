@@ -3,15 +3,15 @@
 #   render blueprint launch
 #   # or: create a new Web Service and point it at this repository
 #
-# Build command:  bun run build
-# Start command:  bun run start
+# Build command:  npm run build
+# Start command:  npm run start
 services:
   - type: web
     name: rougely
     runtime: node
     plan: free
-    buildCommand: bun install && bun run build
-    startCommand: bun run start
+    buildCommand: npm install && npm run build
+    startCommand: npm run start
     healthCheckPath: /health
     envVars:
       - key: PORT

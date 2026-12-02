@@ -4,10 +4,13 @@ The app is a single Node process: it serves the exported web app **and** the
 live data API from the same port, so there is nothing else to configure.
 
 ```bash
-bun install
-bun run build     # exports the web app and bundles the server
-bun run start     # listens on PORT (default 8080)
+npm install
+npm run build     # exports the web app and bundles the server
+npm run start     # listens on PORT (default 8080)
 ```
+
+Bun works just as well if you prefer it, but the production build uses
+`esbuild` and plain Node so it runs on any host that only offers Node.
 
 ## The free options
 
