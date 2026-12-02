@@ -34,6 +34,9 @@ invented or back-filled.
 
 ## Features
 
+- **Today's top 30 hot items** on the landing page: a single canonical board
+  built from five seed niches, ranked by true landed-cost ROI, the same for
+  every visitor
 - Live keyword search across any Amazon category, or paste an ASIN / Amazon URL
 - Upload a CSV of ASINs to analyse a product list
 - Sort by highest ROI, highest sales volume, lowest competition, best growth
@@ -46,8 +49,9 @@ invented or back-filled.
 
 ## Try it
 
-Open [rougely.onrender.com](https://rougely.onrender.com) and search for
-`led strip lights`. You should see ranked opportunities within a few seconds.
+Open [rougely.onrender.com](https://rougely.onrender.com). The landing page
+shows today's top 30 hot items straight away, and you can search any keyword
+yourself.
 
 ## How it is built
 
@@ -59,9 +63,9 @@ app/            Expo Router screens (Discover, Saved, Compare, Assumptions)
 components/     Reusable cards and shared UI
 lib/            ROI maths, API client, app state
 server/
-  standalone.ts Production server: static web app + /api/opportunities
+  standalone.ts Production server: static web app + /api/board + /api/opportunities
   scraper.ts    Development-only scraper service
-  lib/          Amazon session, parsing, wholesale matching, caching
+  lib/          Amazon session, parsing, wholesale matching, caching, daily board
 ```
 
 ### Running it locally
@@ -84,6 +88,7 @@ bun run dev       # Expo on :4000, scraper on :4100
 | Route | Purpose |
 | --- | --- |
 | `/` | The dashboard |
+| `/api/board` | The daily board: today's best opportunities, built from five seed niches |
 | `/api/opportunities?keyword=...&limit=12` | Live opportunities |
 | `/api/opportunities?asins=B0...,B0...` | Opportunities for specific ASINs |
 | `/health` | Health check, used by the host and the keep-awake workflow |
