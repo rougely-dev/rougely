@@ -24,6 +24,22 @@ disk and Render wipes that on every deploy. The history now lives in Postgres.
 **Deploy note:** `DATABASE_URL` has to be added to the Render service
 environment. It is not committed to the repository.
 
+### Where this stands right now
+
+- The code is committed (`9eb5460`, "Store the rank history in Postgres so
+  momentum survives deploys") and pushed to `main`.
+- The deploy **did** work: `GET /api/history` answers on the live site.
+- But it reports `"storage":"file"`, because `DATABASE_URL` is still missing
+  from the Render environment. The file fallback works, but Render wipes the
+  disk on every deploy, so the history does not survive.
+- **Next action for the user:** Render → rougely → Environment → add
+  `DATABASE_URL` (the Neon connection string, copied from the Neon console) →
+  save → Manual Deploy. Then check `https://rougely.onrender.com/api/history`
+  and confirm it says `"storage":"postgres"`.
+- After that: confirm the momentum labels on the board cards read real
+  "Rising"/"Falling" once a snapshot is at least two hours old, and confirm
+  the history still exists after the next deploy.
+
 ## 1. Landing page shows today's top 30 hot items by ROI — DONE
 
 The landing page is now a **daily board**: one canonical list of the 30
