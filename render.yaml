@@ -18,3 +18,8 @@ services:
         value: "8080"
       - key: NODE_ENV
         value: production
+      # Persistent rank history, so the "Rising" and "Falling" trends survive a
+      # deploy. Set this to the Postgres connection string in the Render
+      # dashboard; it is never committed to the repository.
+      - key: DATABASE_URL
+        sync: false

@@ -64,6 +64,7 @@ lib/            ROI maths, API client, app state
 server/
   standalone.ts Production server: static web app + /api/board + /api/opportunities
   scraper.ts    Development-only scraper service
+  db/           Postgres schema and connection for the stored rank history
   lib/          Amazon session, parsing, wholesale matching, caching, daily board
 ```
 
@@ -91,6 +92,23 @@ bun run dev       # Expo on :4000, scraper on :4100
 | `/api/opportunities?keyword=...&limit=12` | Live opportunities |
 | `/api/opportunities?asins=B0...,B0...` | Opportunities for specific ASINs |
 | `/health` | Health check, used by the host and the keep-awake workflow |
+| `/api/history` | How much rank history is stored, and where it is stored |
+
+### The rank history
+
+"Rising" and "Falling" are only meaningful when they are compared against
+something that happened earlier. Every scrape stores the rank and monthly
+units of each listing in Postgres, so the momentum on a card is a real
+comparison against an earlier snapshot instead of a guess.
+
+* The table lives in `server/db/schema.ts` and is created by
+  `npm run db:migrate`.
+* `DATABASE_URL` selects the database. Without it the server falls back to a
+  local file, which is fine for development but is wiped on every deploy on
+  Render's free tier.
+* A snapshot only counts as a comparison point once it is at least two hours
+  old, so two refreshes minutes apart never look like a trend.
+* Snapshots older than 30 days are pruned.
 
 ## Notes on the live data
 
@@ -112,6 +130,10 @@ See [DEPLOY.md](DEPLOY.md) for the free hosting options and step-by-step
 instructions. Render, Railway, Fly.io and Koyeb all have a free tier that is
 enough for this app, and `Dockerfile`, `render.yaml`, `railway.json`,
 `fly.toml` and `koyeb.yaml` are included.
+
+The only environment variable that has to be set is `DATABASE_URL`, the
+Postgres connection string for the rank history. Without it the app still
+runs, but the momentum history resets on every deploy.
 
 ## Licence
 

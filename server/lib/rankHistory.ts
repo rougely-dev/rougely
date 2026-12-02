@@ -1,5 +1,8 @@
 import fs from 'fs';
 import path from 'path';
+import { gte, lt } from 'drizzle-orm';
+import { getDb } from '../db/client';
+import { rankSnapshots } from '../db/schema';
 
 export type RankSnapshot = {
   asin: string;
@@ -11,7 +14,17 @@ export type RankSnapshot = {
 const DATA_DIR = path.join(process.cwd(), '.data');
 const FILE = path.join(DATA_DIR, 'rank-history.json');
 
-export function readHistory(): RankSnapshot[] {
+/** How many snapshots are kept overall in the file fallback. */
+const MAX_FILE_ROWS = 20_000;
+
+/**
+ * A snapshot only counts as a comparison point when it is at least this old.
+ * Without it, two refreshes a few minutes apart would look like a trend and
+ * every listing would claim to be "Rising" or "Falling" for no reason.
+ */
+const MIN_HISTORY_AGE_MS = 2 * 60 * 60 * 1000;
+
+function readFileHistory(): RankSnapshot[] {
   try {
     if (!fs.existsSync(FILE)) return [];
     const raw = fs.readFileSync(FILE, 'utf8');
@@ -22,29 +35,143 @@ export function readHistory(): RankSnapshot[] {
   }
 }
 
-export function appendHistory(entries: RankSnapshot[]) {
+function appendFileHistory(entries: RankSnapshot[]) {
   if (!entries.length) return;
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
-    const existing = readHistory();
-    const merged = [...existing, ...entries].slice(-5000);
+    const merged = [...readFileHistory(), ...entries].slice(-MAX_FILE_ROWS);
     fs.writeFileSync(FILE, JSON.stringify(merged));
   } catch {
     // history persistence is best-effort
   }
 }
 
-/** Most recent snapshot older than `now` per ASIN, used to compute rank change. */
+/**
+ * Reads the stored history.
+ *
+ * Postgres is the source of truth when it is configured, because the file
+ * copy on Render is wiped on every deploy. The file copy is still read as a
+ * fallback so the app works without a database.
+ */
+export async function readHistory(): Promise<RankSnapshot[]> {
+  const db = getDb();
+  if (db) {
+    try {
+      const rows = await db
+        .select({
+          asin: rankSnapshots.asin,
+          rank: rankSnapshots.rank,
+          units: rankSnapshots.units,
+          at: rankSnapshots.at,
+        })
+        .from(rankSnapshots)
+        .orderBy(rankSnapshots.at);
+      return rows.map((row) => ({
+        asin: row.asin,
+        rank: row.rank,
+        units: row.units,
+        at: new Date(row.at).toISOString(),
+      }));
+    } catch {
+      /** A database outage must not stop the live scrape. */
+      return readFileHistory();
+    }
+  }
+  return readFileHistory();
+}
+
+/**
+ * Stores new snapshots.
+ *
+ * Writes are best-effort: if the database is unreachable the file copy is
+ * used, and if that fails the observation is simply dropped. Live results are
+ * always more important than the history behind them.
+ */
+export async function appendHistory(entries: RankSnapshot[]): Promise<void> {
+  if (!entries.length) return;
+  const db = getDb();
+  if (db) {
+    try {
+      await db.insert(rankSnapshots).values(
+        entries.map((entry) => ({
+          asin: entry.asin,
+          rank: Math.max(0, Math.round(entry.rank)),
+          units: Math.max(0, Math.round(entry.units)),
+          at: new Date(entry.at),
+        })),
+      );
+      return;
+    } catch {
+      /** Fall through to the file copy so the observation is not lost. */
+    }
+  }
+  appendFileHistory(entries);
+}
+
+/**
+ * Removes snapshots that are older than the retention window, so the table does
+ * not grow forever.
+ */
+export async function pruneHistory(maxAgeMs = 30 * 24 * 60 * 60 * 1000) {
+  const db = getDb();
+  if (!db) return;
+  try {
+    const cutoff = new Date(Date.now() - maxAgeMs);
+    await db.delete(rankSnapshots).where(lt(rankSnapshots.at, cutoff));
+  } catch {
+    /** Pruning is optional housekeeping. */
+  }
+}
+
+/**
+ * Most recent snapshot per ASIN that is old enough to be a real comparison
+ * point, used to compute rank and sales changes.
+ */
 export function previousByAsin(
   history: RankSnapshot[],
   now = Date.now(),
+  minAgeMs = MIN_HISTORY_AGE_MS,
 ): Map<string, RankSnapshot> {
+  const cutoff = now - minAgeMs;
   const map = new Map<string, RankSnapshot>();
   for (const snap of history) {
     const t = new Date(snap.at).getTime();
-    if (t >= now) continue;
+    if (t >= cutoff) continue;
     const prev = map.get(snap.asin);
     if (!prev || t > new Date(prev.at).getTime()) map.set(snap.asin, snap);
   }
   return map;
+}
+
+/** Counts the stored snapshots, used by the history status endpoint. */
+export async function historyStats(): Promise<{
+  storage: 'postgres' | 'file';
+  asins: number;
+  snapshots: number;
+}> {
+  const db = getDb();
+  if (!db) {
+    const history = readFileHistory();
+    return {
+      storage: 'file',
+      asins: new Set(history.map((s) => s.asin)).size,
+      snapshots: history.length,
+    };
+  }
+  try {
+    const rows = await db
+      .select({
+        asin: rankSnapshots.asin,
+        at: rankSnapshots.at,
+      })
+      .from(rankSnapshots)
+      .where(gte(rankSnapshots.at, new Date(0)));
+    return {
+      storage: 'postgres',
+      asins: new Set(rows.map((row) => row.asin)).size,
+      snapshots: rows.length,
+    };
+  } catch {
+    return { storage: 'postgres', asins: 0, snapshots: 0 };
+  }
 }

@@ -9,6 +9,7 @@
  * its results are already on the board, and the rest are added as they land.
  */
 import { buildOpportunities } from './pipeline';
+import { pruneHistory } from './rankHistory';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -154,6 +155,12 @@ async function build() {
       snapshot = { ...snapshot, partial: false };
       writeDisk(snapshot);
     }
+
+    /**
+     * The board refreshes every half hour, so the stored history grows quickly.
+     * Old snapshots are dropped once they are past the retention window.
+     */
+    void pruneHistory();
   } finally {
     building = false;
   }

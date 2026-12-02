@@ -3,6 +3,27 @@
 Notes written at the user's request so the plan survives a new session.
 Status: item 1 is **done**. Items 2 and 3 are still to start.
 
+## 0. Persistent rank history, so "hot" is real — DONE
+
+The momentum on a card used to fall back to a peer comparison whenever there
+was no stored snapshot, because the history lived in a file on the instance's
+disk and Render wipes that on every deploy. The history now lives in Postgres.
+
+- `server/db/schema.ts` holds the `rank_snapshots` table (asin, rank, units,
+  at) with an index on (asin, at).
+- `server/db/client.ts` creates the connection lazily, so the pool is only
+  opened when `DATABASE_URL` is set.
+- `server/lib/rankHistory.ts` is now async and reads and writes through
+  Drizzle. Without a database it still falls back to `.data/rank-history.json`.
+- `server/lib/pipeline.ts` awaits the history, and `server/lib/board.ts`
+  prunes snapshots older than 30 days after each rebuild.
+- A snapshot only counts as a comparison point once it is at least two hours
+  old, so two refreshes minutes apart never look like a trend.
+- `GET /api/history` reports how much history is stored and where.
+
+**Deploy note:** `DATABASE_URL` has to be added to the Render service
+environment. It is not committed to the repository.
+
 ## 1. Landing page shows today's top 30 hot items by ROI — DONE
 
 The landing page is now a **daily board**: one canonical list of the 30

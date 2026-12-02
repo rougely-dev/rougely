@@ -682,7 +682,7 @@ export async function buildOpportunities(
     }
   };
 
-  const history = readHistory();
+  const history = await readHistory();
   const previous = previousByAsin(history);
 
   const staged: {
@@ -877,7 +877,7 @@ export async function buildOpportunities(
     }
   }
 
-  appendHistory(snapshots);
+  await appendHistory(snapshots);
 
   return {
     opportunities: opportunities.slice(0, limit),

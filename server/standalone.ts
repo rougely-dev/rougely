@@ -6,11 +6,13 @@
  *
  *   PORT=8080 node server/standalone.js
  */
+import 'dotenv/config';
 import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { getOpportunities } from './lib/live.js';
 import { getBoard, warmBoard } from './lib/board.js';
+import { historyStats } from './lib/rankHistory.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = join(process.cwd(), 'dist');
@@ -159,6 +161,20 @@ const server = createServer(async (req, res) => {
     if (url.pathname === '/health') {
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(JSON.stringify({ ok: true, at: new Date().toISOString() }));
+      return;
+    }
+
+    /**
+     * The history status, used to confirm that the stored rank history really
+     * survives a deploy instead of being wiped with the instance's disk.
+     */
+    if (url.pathname === '/api/history') {
+      const stats = await historyStats();
+      res.writeHead(200, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      res.end(JSON.stringify({ ...stats, at: new Date().toISOString() }));
       return;
     }
 
