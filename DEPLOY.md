@@ -4,7 +4,7 @@ The app is a single Node process: it serves the exported web app **and** the
 live data API from the same port, so there is nothing else to configure.
 
 ```bash
-npm install
+npm ci --legacy-peer-deps
 npm run build     # exports the web app and bundles the server
 npm run start     # listens on PORT (default 8080)
 ```
