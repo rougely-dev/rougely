@@ -1,0 +1,10 @@
+{
+  "runSteps": [
+    {
+      "name": "dev",
+      "command": "bun run dev",
+      "port": 4000,
+      "host": "0.0.0.0"
+    }
+  ]
+}

@@ -4,7 +4,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "EXPO_NO_TELEMETRY=1 expo start --tunnel --port 4000",
+    "dev": "EXPO_NO_TELEMETRY=1 expo start --port 4000 --host lan",
     "build:web": "expo export --platform web",
     "typecheck": "tsc --noEmit"
   },
