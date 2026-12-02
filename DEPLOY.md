@@ -40,21 +40,28 @@ one you are happy to sign up for.
 1. In the GitHub mobile app or on github.com, tap **New repository**. Name it
    `rougely`, keep it public, and do not tick "add a README" (the code already
    has a history).
-2. Open the repo, tap **Settings → Developer settings → Personal access
-   tokens → Fine-grained tokens → Generate new token**.
-   - Token name: `rougely-deploy`
-   - Expiration: 90 days
-   - Repository access: select only `rougely`
-   - Repository permissions → **Contents: Read and write**
-   - Generate, then copy the token. It starts with `github_pat_`.
-3. Give the assistant the repository URL and the token. The code is pushed
-   with `scripts/push-to-github.sh`.
-4. Revoke the token afterwards (Settings → Developer settings → Personal
-   access tokens → the token → Delete). It is only needed for the push.
-5. Create the free Render service as described above.
+2. Give the assistant the repository URL. The code is pushed with
+   `scripts/push-to-github.sh`.
+3. Create the free Render service as described above.
 
-A classic token (Settings → Developer settings → Personal access tokens →
-Tokens (classic)) with the `repo` scope also works.
+### Access for the assistant to push changes
+
+The assistant needs write access to the repository. An **SSH deploy key** is
+the best option, because it never expires and there is no token to leak.
+
+On a computer:
+
+```bash
+ssh-keygen -t ed25519 -C "rougely-deploy"
+cat ~/.ssh/id_ed25519.pub
+```
+
+Then paste that public key into **Settings → SSH and GPG keys → New SSH key**
+on GitHub, or into the repository's **Settings → Deploy keys → Add deploy
+key** with **Allow write access** ticked to scope it to that one repository.
+
+A fine-grained personal access token with **Contents: read and write** on the
+repository also works, but it expires and has to be deleted afterwards.
 
 ### Render (simplest)
 
