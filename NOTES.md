@@ -26,22 +26,37 @@ Verified locally: 62 listings on the board, top 30 cut by ROI, ROI strictly
 descending (237% down to 28%), 2 products with no genuine quote and no ROI
 shown, no console errors, desktop and mobile.
 
-## 2. Make the site more appealing
+## 2. Make the site more appealing — MOSTLY DONE
 
-A visual and polish pass on the whole app. Nothing is broken here, so this
-is about taste and feel.
+A visual and polish pass on the whole app.
 
-- Landing page hero: make the first screen stronger.
-- Opportunity cards: hierarchy, spacing, how the ROI badge reads.
-- Typography scale and rhythm across screens.
-- Light mode polish — it currently receives less attention than dark mode.
-- Empty, loading and error states.
-- Mobile pass on the landing page specifically.
-- The logo is fixed and rendering in the header, the tab bar and the
-  onboarding modal.
+Done:
 
-The theme is already matched to the logo
-(`constants/theme.ts`), so any new colour should come from that palette.
+- **New hero** (`components/Hero.tsx`): gradient panel in the logo palette,
+  brand row, "Roguely Picks" title, search field, suggestion chips and a live
+  stats strip (hot items, how many have a real quote, best ROI, units/month).
+  The stats are computed from the live list, so the hero never claims more
+  than the cards can back up.
+- **Responsive hero**: smaller logo, title and stat tiles on a phone, so the
+  first screen stays tidy at 390px.
+- **Opportunity cards**: bigger title and image, wider metrics column, the
+  supplier quote promoted to its own labelled line.
+- **ROI badge**: theme-aware now, so the gold/silver/bronze tones read
+  correctly in light mode instead of staying dark.
+- **Board wording**: the landing board is called **Roguely Picks**, with a
+  "Back to Roguely Picks" button after a search.
+- **Board warnings**: the amber banner now says "Some of the tracked niches
+  could not be refreshed on this pass" rather than talking about "live
+  fields", which was wrong for a board.
+- **Board rebuild**: a rebuild now starts from an empty list, so listings
+  that drop out of the live results no longer pile up across refreshes.
+
+Still worth doing:
+
+- Typography scale and rhythm across the remaining screens.
+- Light mode polish on Saved, Compare and Assumptions.
+- Empty, loading and error states beyond the Discover screen.
+- The onboarding modal could use the same polish as the hero.
 
 ## 3. Launch as an iPhone app
 
