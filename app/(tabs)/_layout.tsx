@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
-import { View, Pressable, Text, StyleSheet, Image } from 'react-native';
+import { View, Pressable, Text, StyleSheet } from 'react-native';
 import {
   Compass,
   Bookmark,
@@ -11,15 +11,11 @@ import {
 } from 'lucide-react-native';
 import { useApp } from '@/lib/store';
 import { palette, radius } from '@/constants/theme';
+import { Logo } from '@/components/Logo';
 
 function BrandHeader() {
   return (
-    <Image
-      source={require('@/assets/images/logo.png')}
-      style={styles.brandMark}
-      resizeMode="contain"
-      accessibilityLabel="Rougely"
-    />
+    <Logo style={styles.brandMark} accessibilityLabel="Rougely" />
   );
 }
 

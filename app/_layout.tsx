@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, Text, Pressable, StyleSheet, Image } from 'react-native';
+import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { X } from 'lucide-react-native';
 import { useFrameworkReady } from '@/hooks/useFrameworkReady';
 import { AppProvider, useApp } from '@/lib/store';
 import { palette, radius, space } from '@/constants/theme';
 import { Button } from '@/components/ui';
+import { Logo } from '@/components/Logo';
 
 function Shell() {
   const { colors, mode, onboardingSeen, completeOnboarding } = useApp();
@@ -54,12 +55,7 @@ function Shell() {
             <Pressable onPress={close} style={styles.close}>
               <X size={18} color={colors.textMuted} />
             </Pressable>
-            <Image
-              source={require('@/assets/images/logo.png')}
-              style={styles.brandMark}
-              resizeMode="contain"
-              accessibilityLabel="Rougely logo"
-            />
+            <Logo style={styles.brandMark} accessibilityLabel="Rougely logo" />
             <Text style={[styles.title, { color: colors.text }]}>
               Welcome to Rougely
             </Text>

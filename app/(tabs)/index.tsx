@@ -8,7 +8,6 @@ import {
   FlatList,
   Pressable,
   ActivityIndicator,
-  Image,
   useWindowDimensions,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -31,6 +30,7 @@ import { fetchOpportunities } from '@/lib/api';
 import { radius, space, palette } from '@/constants/theme';
 import { OpportunityCard } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
+import { Logo } from '@/components/Logo';
 
 const SUGGESTIONS = [
   'led strip lights',
@@ -296,12 +296,7 @@ export default function DiscoverScreen() {
             { borderColor: colors.border, backgroundColor: colors.surfaceAlt },
           ]}
         >
-          <Image
-            source={require('@/assets/images/logo.png')}
-            style={styles.brandMark}
-            resizeMode="contain"
-            accessibilityLabel="Rougely logo"
-          />
+          <Logo style={styles.brandMark} accessibilityLabel="Rougely logo" />
           <View style={{ flex: 1, gap: 4 }}>
             <Text style={[styles.brandName, { color: colors.text }]}>
               Rougely

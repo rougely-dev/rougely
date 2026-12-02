@@ -35,11 +35,18 @@ function mimeFor(path: string) {
   return MIME[extname(path).toLowerCase()] ?? 'application/octet-stream';
 }
 
-async function readIfFile(path: string): Promise<string | null> {
+/**
+ * Reads a file as raw bytes.
+ *
+ * Binary assets such as the logo must not be read as text. Decoding a PNG as
+ * UTF-8 replaces invalid byte sequences and corrupts the image, so the file
+ * has to be read as a buffer and handed to the response untouched.
+ */
+async function readIfFile(path: string): Promise<Buffer | null> {
   try {
     const info = await stat(path);
     if (!info.isFile()) return null;
-    return await readFile(path, 'utf8');
+    return await readFile(path);
   } catch {
     return null;
   }
@@ -57,7 +64,7 @@ async function serveStatic(pathname: string): Promise<Response> {
 
   const direct = await readIfFile(join(ROOT, clean));
   if (direct !== null) {
-    return new Response(direct, {
+    return new Response(new Uint8Array(direct), {
       headers: { 'content-type': mimeFor(clean) },
     });
   }
@@ -68,7 +75,7 @@ async function serveStatic(pathname: string): Promise<Response> {
    */
   const asHtml = await readIfFile(join(ROOT, `${clean}.html`));
   if (asHtml !== null) {
-    return new Response(asHtml, {
+    return new Response(new Uint8Array(asHtml), {
       headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
@@ -80,14 +87,14 @@ async function serveStatic(pathname: string): Promise<Response> {
    */
   const productTemplate = await readIfFile(join(ROOT, 'product', '[id].html'));
   if (productTemplate !== null && clean.startsWith('/product/')) {
-    return new Response(productTemplate, {
+    return new Response(new Uint8Array(productTemplate), {
       headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
 
   const index = await readIfFile(join(ROOT, 'index.html'));
   if (index !== null) {
-    return new Response(index, {
+    return new Response(new Uint8Array(index), {
       headers: { 'content-type': 'text/html; charset=utf-8' },
     });
   }
@@ -146,7 +153,11 @@ const server = createServer(async (req, res) => {
 
     const response = await serveStatic(url.pathname);
     res.writeHead(response.status, Object.fromEntries(response.headers));
-    res.end(await response.text());
+    /**
+     * The body has to be written as bytes. Reading it as text would replace
+     * invalid byte sequences and corrupt binary files such as the logo.
+     */
+    res.end(Buffer.from(await response.arrayBuffer()));
   } catch (error) {
     res.writeHead(500, { 'content-type': 'application/json' });
     res.end(
