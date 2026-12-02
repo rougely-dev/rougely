@@ -1,0 +1,16 @@
+# Koyeb — free tier, one free web service.
+#
+#   koyeb app init rougely --dockerfile Dockerfile
+#   koyeb app deploy rougely
+#
+# The app listens on the port Koyeb injects through the PORT variable.
+docker:
+  dockerfile: Dockerfile
+  build_args:
+    BUN_VERSION: "1.2"
+ports:
+  - 8080
+healthcheck:
+  path: /health
+  interval: 300000000000
+  timeout: 100000000000

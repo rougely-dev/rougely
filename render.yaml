@@ -1,0 +1,20 @@
+# Render — free tier. One free web service, spins down after inactivity.
+#
+#   render blueprint launch
+#   # or: create a new Web Service and point it at this repository
+#
+# Build command:  bun run build
+# Start command:  bun run start
+services:
+  - type: web
+    name: rougely
+    runtime: node
+    plan: free
+    buildCommand: bun install && bun run build
+    startCommand: bun run start
+    healthCheckPath: /health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: NODE_ENV
+        value: production

@@ -1,0 +1,175 @@
+/**
+ * Production server.
+ *
+ * Serves the exported web app and the live data API from a single Node
+ * process, so it can be hosted on any free platform that runs Node.
+ *
+ *   PORT=8080 node server/standalone.js
+ */
+import { createServer } from 'node:http';
+import { readFile, stat } from 'node:fs/promises';
+import { join, extname, normalize } from 'node:path';
+import { getOpportunities } from './lib/live.js';
+
+const PORT = Number(process.env.PORT || 8080);
+const ROOT = join(process.cwd(), 'dist');
+
+const MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.png': 'image/png',
+  '.jpg': 'image/jpeg',
+  '.jpeg': 'image/jpeg',
+  '.svg': 'image/svg+xml',
+  '.ico': 'image/x-icon',
+  '.webp': 'image/webp',
+  '.woff': 'font/woff',
+  '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf',
+  '.map': 'application/json; charset=utf-8',
+};
+
+function mimeFor(path: string) {
+  return MIME[extname(path).toLowerCase()] ?? 'application/octet-stream';
+}
+
+async function readIfFile(path: string): Promise<string | null> {
+  try {
+    const info = await stat(path);
+    if (!info.isFile()) return null;
+    return await readFile(path, 'utf8');
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Serves a file from the exported build. Unknown paths fall back to the
+ * dashboard, which is what a single page app needs.
+ */
+async function serveStatic(pathname: string): Promise<Response> {
+  const clean = normalize(decodeURIComponent(pathname)).replace(
+    /^(\.\.[/\\])+/,
+    '',
+  );
+
+  const direct = await readIfFile(join(ROOT, clean));
+  if (direct !== null) {
+    return new Response(direct, {
+      headers: { 'content-type': mimeFor(clean) },
+    });
+  }
+
+  /**
+   * The build writes routes as `saved.html`, `compare.html` and so on, so a
+   * path like `/saved` is served from `saved.html`.
+   */
+  const asHtml = await readIfFile(join(ROOT, `${clean}.html`));
+  if (asHtml !== null) {
+    return new Response(asHtml, {
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+  }
+
+  /**
+   * Product pages are built as a single `product/[id].html` template, so a
+   * product path is served from that template and the client side router
+   * takes over from the URL.
+   */
+  const productTemplate = await readIfFile(join(ROOT, 'product', '[id].html'));
+  if (productTemplate !== null && clean.startsWith('/product/')) {
+    return new Response(productTemplate, {
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+  }
+
+  const index = await readIfFile(join(ROOT, 'index.html'));
+  if (index !== null) {
+    return new Response(index, {
+      headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+  }
+
+  return new Response('Not found', { status: 404 });
+}
+
+async function handleApi(url: URL): Promise<Response> {
+  const keyword = (url.searchParams.get('keyword') || '').trim();
+  const asinParam = (url.searchParams.get('asins') || '').trim();
+  const limit = Math.min(
+    20,
+    Math.max(1, Number(url.searchParams.get('limit') || 10) || 10),
+  );
+
+  if (!keyword && !asinParam) {
+    return Response.json(
+      { error: 'Provide a keyword or asins parameter.' },
+      { status: 400 },
+    );
+  }
+
+  const asins = asinParam
+    ? asinParam
+        .split(',')
+        .map((a) => a.trim().toUpperCase())
+        .filter((a) => /^[A-Z0-9]{10}$/.test(a))
+    : undefined;
+
+  const result = await getOpportunities({ keyword, asins, limit });
+  return new Response(result.body, {
+    status: result.status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
+const server = createServer(async (req, res) => {
+  try {
+    const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+
+    if (url.pathname === '/api/opportunities') {
+      const response = await handleApi(url);
+      res.writeHead(response.status, Object.fromEntries(response.headers));
+      res.end(await response.text());
+      return;
+    }
+
+    if (url.pathname === '/health') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, at: new Date().toISOString() }));
+      return;
+    }
+
+    const response = await serveStatic(url.pathname);
+    res.writeHead(response.status, Object.fromEntries(response.headers));
+    res.end(await response.text());
+  } catch (error) {
+    res.writeHead(500, { 'content-type': 'application/json' });
+    res.end(
+      JSON.stringify({
+        error: error instanceof Error ? error.message : 'Server error',
+      }),
+    );
+  }
+});
+
+server.listen(PORT, '0.0.0.0', () => {
+  console.log(`[rougely] listening on http://0.0.0.0:${PORT}`);
+
+  /**
+   * Free hosting platforms sleep the service when nobody is using it, so the
+   * first visitor after a sleep would otherwise wait for a full live scrape.
+   * Warming the default keyword in the background means the dashboard is
+   * ready by the time somebody opens it.
+   */
+  setTimeout(() => {
+    void getOpportunities({
+      keyword: process.env.WARMUP_KEYWORD || 'led strip lights',
+      limit: 12,
+    }).catch(() => undefined);
+  }, 1000);
+});

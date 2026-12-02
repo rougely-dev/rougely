@@ -1,0 +1,15 @@
+# Railway — free trial tier, $5 of credit per month.
+#
+#   railway init
+#   railway up
+#
+# The app is a single Node service, so no separate scraper is needed.
+services:
+  rougely:
+    build:
+      builder: DOCKERFILE
+      dockerfilePath: Dockerfile
+    restartPolicyType: ON_FAILURE
+    restartPolicyMaxRetries: 3
+    healthcheckPath: /health
+    healthcheckTimeout: 100

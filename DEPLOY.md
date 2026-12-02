@@ -1,0 +1,80 @@
+# Deploying Rougely for free
+
+The app is a single Node process: it serves the exported web app **and** the
+live data API from the same port, so there is nothing else to configure.
+
+```bash
+bun install
+bun run build     # exports the web app and bundles the server
+bun run start     # listens on PORT (default 8080)
+```
+
+## The free options
+
+All of these have a free tier that is enough for this app. Pick whichever
+one you are happy to sign up for.
+
+| Platform | Free tier | How long it stays up | Notes |
+| --- | --- | --- | --- |
+| **Render** | One free web service | Sleeps after 15 min idle, wakes in ~1 min | Easiest. `render.yaml` is included. |
+| **Railway** | $5 credit per month | Stays up | `railway.json` and a `Dockerfile` are included. |
+| **Fly.io** | Small allowance | Stays up | `fly.toml` is included. |
+| **Koyeb** | One free web service | Sleeps after 1 hour idle | `koyeb.yaml` is included. |
+| **Oracle Cloud** | Always-free VM | Always up | Most generous, but the signup needs a card. |
+
+### Render (simplest)
+
+1. Push this repository to GitHub.
+2. Go to [dashboard.render.com](https://dashboard.render.com) and create a
+   **Web Service** from the repository.
+3. Render reads `render.yaml` and fills in the rest.
+
+Or with the CLI:
+
+```bash
+render blueprint launch
+```
+
+### Railway
+
+```bash
+railway init
+railway up
+```
+
+### Fly.io
+
+```bash
+fly launch --no-deploy --copy-config
+fly deploy
+```
+
+### Docker, anywhere
+
+```bash
+docker build -t rougely .
+docker run -p 8080:8080 rougely
+```
+
+## Notes about the free tiers
+
+- **Sleeping services.** Render and Koyeb stop the machine when nobody is
+  using it. The first request after a sleep takes about 30 seconds while the
+  service boots. The server warms the default keyword up in the background as
+  soon as it starts, so the dashboard is normally ready by the time someone
+  opens it.
+- **Ephemeral disk.** The live data cache is written to `.data/scrape-cache`.
+  On a free tier that folder is wiped when the service restarts, which only
+  means the next search scrapes Amazon again from scratch.
+- **One machine at a time.** Do not run the separate `server/scraper.ts`
+  process in production. The production server scrapes Amazon itself.
+
+## Amazon rate limiting
+
+Amazon limits how fast a single IP can be scraped, and it regularly asks for
+a proof-of-work check. The scraper handles both, and it falls back to the
+last successful result when a scrape fails, so the dashboard is never empty.
+`server/lib/session.ts` holds that logic.
+
+If the data ever stops updating, that is almost always Amazon throttling the
+host's IP address rather than a bug in the app.

@@ -8,6 +8,12 @@ dist/
 web-build/
 expo-env.d.ts
 
+# production server bundle
+server-dist/
+
+# live scrape cache
+.data/scrape-cache/
+
 # native
 *.orig.*
 *.jks
@@ -41,3 +47,6 @@ bun-error.*
 .ideavo/project
 
 *.log
+
+# local runtime data
+.data/

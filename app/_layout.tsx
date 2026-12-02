@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, Text, Modal, Pressable, StyleSheet, Image } from 'react-native';
+import { View, Text, Pressable, StyleSheet, Image } from 'react-native';
 import { X } from 'lucide-react-native';
 import { useFrameworkReady } from '@/hooks/useFrameworkReady';
 import { AppProvider, useApp } from '@/lib/store';
@@ -43,7 +43,7 @@ function Shell() {
       </Stack>
       <StatusBar style={mode === 'dark' ? 'light' : 'dark'} />
 
-      <Modal visible={visible} transparent animationType="fade">
+      {visible ? (
         <View style={styles.backdrop}>
           <View
             style={[
@@ -88,7 +88,7 @@ function Shell() {
             <Button label="Start exploring" onPress={close} />
           </View>
         </View>
-      </Modal>
+      ) : null}
     </>
   );
 }
@@ -131,7 +131,11 @@ export default function RootLayout() {
 
 const styles = StyleSheet.create({
   backdrop: {
-    flex: 1,
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
     backgroundColor: 'rgba(3,12,10,0.82)',
     alignItems: 'center',
     justifyContent: 'center',
