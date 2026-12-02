@@ -10,6 +10,8 @@
 
 </div>
 
+> **Next round of work** is planned in [NOTES.md](NOTES.md).
+
 ---
 
 ## What it does
