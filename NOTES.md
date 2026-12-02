@@ -1,38 +1,30 @@
 # Tomorrow's plan
 
 Notes written at the user's request so the plan survives a new session.
-Status as of the last commit: everything below is **planned, not started**.
+Status: item 1 is **done**. Items 2 and 3 are still to start.
 
-## 1. Landing page shows today's top 30 hot items by ROI
+## 1. Landing page shows today's top 30 hot items by ROI — DONE
 
-Turn the landing page into a "today's best opportunities" view.
+The landing page is now a **daily board**: one canonical list of the 30
+best-ROI opportunities, built on the server from several seed keywords so it
+is not limited to a single niche.
 
-- Show **30** opportunities rather than the current 12.
-- Ranked by **highest ROI** (the default sort already does this).
-- "Hot" means the current momentum signals, so lean on the existing
-  `momentum`, `salesGrowth` and `rankChange` fields rather than inventing a
-  new metric.
-- The list should be a snapshot of **today** — a single canonical list that
-  every visitor to the landing page sees, rather than each visitor running
-  their own scrape. The server already warms `led strip lights` on boot, so
-  the landing list should reuse that cached snapshot.
-- Decide whether the 30-item list is one keyword or a mix across categories.
-  Worth asking: does the landing page stay on `led strip lights`, or should
-  it aggregate the best products across several seeded keywords?
+- `server/lib/board.ts` builds the board from
+  `BOARD_KEYWORDS` (led strip lights, pet slow feeder bowl, self cleaning
+  mop, under sink mat, dash cam 4k), 12 listings each, deduplicated by ASIN.
+- It publishes **incrementally**: each keyword is scraped in turn and the
+  board is republished, so visitors never wait for the whole thing.
+- The board is cached in memory and on disk (`.data/board.json`), with a
+  30 minute freshness window and a background rebuild.
+- `GET /api/board` serves it. `GET /api/opportunities` keeps serving
+  per-keyword searches and its limit cap was raised from 20 to 30.
+- The client (`app/(tabs)/index.tsx`) loads the board on arrival, shows
+  "Today's top 30 hot items", and keeps per-keyword searching. There is a
+  "Back to today's board" button to return to the board.
 
-Implementation notes:
-
-- `server/lib/live.ts` holds the caching layer and already supports
-  stale-while-revalidate, so a cached 30-item snapshot can be served
-  instantly while a background refresh runs.
-- `server/standalone.ts` exposes `/api/opportunities` with a `limit`
-  parameter that is currently capped at 20 — raise the cap to at least 30.
-- `app/(tabs)/index.tsx` renders the ranked list and would need the larger
-  limit plus the right empty and loading states.
-- Watch the scrape time budget: 30 products means more Amazon detail
-  fetches. The detail-phase circuit breaker in `server/lib/pipeline.ts`
-  already exists, so a partial detail pass should degrade gracefully
-  instead of failing the whole list.
+Verified locally: 62 listings on the board, top 30 cut by ROI, ROI strictly
+descending (237% down to 28%), 2 products with no genuine quote and no ROI
+shown, no console errors, desktop and mobile.
 
 ## 2. Make the site more appealing
 

@@ -10,6 +10,7 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { getOpportunities } from './lib/live.js';
+import { getBoard, warmBoard } from './lib/board.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = join(process.cwd(), 'dist');
@@ -106,7 +107,7 @@ async function handleApi(url: URL): Promise<Response> {
   const keyword = (url.searchParams.get('keyword') || '').trim();
   const asinParam = (url.searchParams.get('asins') || '').trim();
   const limit = Math.min(
-    20,
+    30,
     Math.max(1, Number(url.searchParams.get('limit') || 10) || 10),
   );
 
@@ -137,6 +138,16 @@ async function handleApi(url: URL): Promise<Response> {
 const server = createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? '/', `http://${req.headers.host ?? 'localhost'}`);
+
+    if (url.pathname === '/api/board') {
+      const response = await getBoard();
+      res.writeHead(response.status, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      res.end(response.body);
+      return;
+    }
 
     if (url.pathname === '/api/opportunities') {
       const response = await handleApi(url);
@@ -183,4 +194,13 @@ server.listen(PORT, '0.0.0.0', () => {
       limit: 12,
     }).catch(() => undefined);
   }, 1000);
+
+  /**
+   * The landing page shows the daily board, so it is built in the background
+   * as well. The board publishes its results keyword by keyword, so it is
+   * usable long before the whole thing is finished.
+   */
+  setTimeout(() => {
+    warmBoard();
+  }, 2000);
 });

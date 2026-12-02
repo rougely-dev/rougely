@@ -7,6 +7,7 @@
  *   GET /opportunities?asins=B0C2MHG632,B0BXP35GZQ
  */
 import { getOpportunities } from './lib/live';
+import { getBoard, warmBoard } from './lib/board';
 
 const PORT = Number(process.env.SCRAPER_PORT || 4100);
 
@@ -53,6 +54,17 @@ async function handle(req: Request): Promise<Response> {
       { ok: true, at: new Date().toISOString() },
       { headers: corsHeaders() },
     );
+  }
+
+  if (url.pathname === '/board') {
+    const result = await getBoard();
+    return new Response(result.body, {
+      status: result.status,
+      headers: {
+        ...corsHeaders(),
+        'content-type': 'application/json; charset=utf-8',
+      },
+    });
   }
 
   if (url.pathname !== '/opportunities') {

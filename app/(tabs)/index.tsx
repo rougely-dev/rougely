@@ -26,7 +26,7 @@ import { CATEGORIES, Product } from '@/data/products';
 import { calculateRoi, SortKey, SORT_LABELS } from '@/lib/roi';
 import { useApp } from '@/lib/store';
 import type { Query } from '@/lib/store';
-import { fetchOpportunities } from '@/lib/api';
+import { fetchOpportunities, fetchBoard } from '@/lib/api';
 import { radius, space, palette } from '@/constants/theme';
 import { OpportunityCard } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
@@ -42,6 +42,9 @@ const SUGGESTIONS = [
 
 /** The keyword used to populate the dashboard on first load. */
 const DEFAULT_KEYWORD = 'led strip lights';
+
+/** How many opportunities the daily board shows. */
+const BOARD_LIMIT = 30;
 
 type Scored = { product: Product; roi: ReturnType<typeof calculateRoi> };
 
@@ -68,6 +71,9 @@ export default function DiscoverScreen() {
   const [error, setError] = useState<string | null>(null);
   const [warnings, setWarnings] = useState<string[]>([]);
   const [scored, setScored] = useState<Scored[]>([]);
+  /** true when the landing page shows the daily board rather than a search */
+  const [isBoard, setIsBoard] = useState(true);
+  const [boardKeywords, setBoardKeywords] = useState<string[]>([]);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [totalResults, setTotalResults] = useState<number | null>(null);
   const [wholesaleCount, setWholesaleCount] = useState(0);
@@ -100,6 +106,7 @@ export default function DiscoverScreen() {
       const id = ++requestId.current;
       setLoading(true);
       setError(null);
+      setIsBoard(false);
       try {
         const asins =
           source === 'asin' || source === 'csv'
@@ -154,6 +161,59 @@ export default function DiscoverScreen() {
     [assumptions, mergeProducts],
   );
 
+  /**
+   * Loads the daily board.
+   *
+   * The board is the canonical list of what is hot right now, built on the
+   * server from several seed keywords and cached there, so every visitor
+   * sees the same snapshot instead of running their own scrape.
+   */
+  const loadBoard = useCallback(
+    async () => {
+      const id = ++requestId.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const response = await fetchBoard();
+        if (id !== requestId.current) return;
+        const next: Scored[] = response.opportunities.map((product) => ({
+          product,
+          roi: calculateRoi(product, assumptions),
+        }));
+        setScored(next);
+        mergeProducts(response.opportunities);
+        setWarnings(response.errors ?? []);
+        setRefreshing(Boolean(response.refreshing) || Boolean(response.partial));
+        setFetchedAt(response.fetchedAt ?? null);
+        setTotalResults(response.totalSearchResults ?? null);
+        setWholesaleCount(response.wholesaleOfferCount ?? 0);
+        setBoardKeywords(response.keywords ?? []);
+        setIsBoard(true);
+        /**
+         * The board publishes itself keyword by keyword, so a later request
+         * picks up the niches that were still being scraped.
+         */
+        if (response.partial) {
+          setTimeout(() => {
+            lastRequested.current = '';
+            void loadBoard();
+          }, 30000);
+        }
+      } catch (e) {
+        if (id !== requestId.current) return;
+        setError(
+          e instanceof Error
+            ? e.message
+            : 'Could not reach the live data service.',
+        );
+        setScored([]);
+      } finally {
+        if (id === requestId.current) setLoading(false);
+      }
+    },
+    [assumptions, mergeProducts],
+  );
+
   const handleSearch = useCallback(
     (text: string, source: Query['source']) => {
       setInput(text);
@@ -166,9 +226,11 @@ export default function DiscoverScreen() {
         setScored([]);
         setError(null);
         setWarnings([]);
+        /** Clearing the search returns the landing page to the daily board. */
+        void loadBoard();
       }
     },
-    [runSearch, setQuery],
+    [runSearch, setQuery, loadBoard],
   );
 
   useEffect(() => {
@@ -179,15 +241,12 @@ export default function DiscoverScreen() {
   }, [query.text]);
 
   /**
-   * Load a live result set straight away so the dashboard is never empty on
-   * arrival. Results are cached server-side, so a repeat visit is instant.
+   * Load the daily board straight away so the landing page is never empty on
+   * arrival. The board is cached on the server, so a repeat visit is instant.
    */
   useEffect(() => {
-    if (query.text.trim()) return;
     if (lastRequested.current) return;
-    setInput(DEFAULT_KEYWORD);
-    setQuery({ text: DEFAULT_KEYWORD, source: 'keyword' });
-    runSearch(DEFAULT_KEYWORD, 'keyword');
+    void loadBoard();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -231,8 +290,13 @@ export default function DiscoverScreen() {
         sorted.sort((a, b) => b.roi.monthlyProfit - a.roi.monthlyProfit);
         break;
     }
-    return sorted;
-  }, [scored, filters, sort]);
+    /**
+     * The daily board shows the best thirty opportunities. The board itself
+     * holds more than that, so the cut is made here, where the ROI is
+     * already known and the user's cost assumptions are applied.
+     */
+    return isBoard ? sorted.slice(0, BOARD_LIMIT) : sorted;
+  }, [scored, filters, sort, isBoard]);
 
   const detectSource = (text: string): Query['source'] => {
     const t = text.trim();
@@ -311,13 +375,15 @@ export default function DiscoverScreen() {
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Sparkles size={18} color={palette.accent} />
           <Text style={[styles.heroTitle, { color: colors.text }]}>
-            Find high-ROI products gaining sales momentum
+            {isBoard
+              ? `Today's top ${BOARD_LIMIT} hot items`
+              : 'Find high-ROI products gaining sales momentum'}
           </Text>
         </View>
         <Text style={[styles.heroBody, { color: colors.textMuted }]}>
-          Live Amazon demand signals matched against real Chinese wholesale
-          quotes. Every score recalculates instantly when you tweak your cost
-          assumptions.
+          {isBoard
+            ? 'Live Amazon demand signals from every tracked niche, matched against real Chinese wholesale quotes and ranked by true landed-cost ROI. The same list for everyone, refreshed throughout the day.'
+            : 'Live Amazon demand signals matched against real Chinese wholesale quotes. Every score recalculates instantly when you tweak your cost assumptions.'}
         </Text>
 
         <View style={{ gap: space.sm }}>
@@ -395,6 +461,17 @@ export default function DiscoverScreen() {
             onPress={() => setShowFilters((s) => !s)}
           />
           <Button label="Reset filters" variant="ghost" onPress={resetFilters} />
+          {isBoard ? (
+            <Button
+              label="Refresh board"
+              variant="outline"
+              icon={<RefreshCw size={14} color={colors.text} />}
+              onPress={() => {
+                lastRequested.current = '';
+                void loadBoard();
+              }}
+            />
+          ) : null}
           {query.text ? (
             <Button
               label="Refresh"
@@ -403,6 +480,18 @@ export default function DiscoverScreen() {
               onPress={() => {
                 lastRequested.current = '';
                 runSearch(query.text, query.source);
+              }}
+            />
+          ) : null}
+          {!isBoard ? (
+            <Button
+              label="Back to today's board"
+              variant="ghost"
+              onPress={() => {
+                setInput('');
+                setQuery({ text: '', source: 'none' });
+                lastRequested.current = '';
+                void loadBoard();
               }}
             />
           ) : null}
@@ -630,19 +719,33 @@ export default function DiscoverScreen() {
       {scored.length ? (
         <View style={{ gap: space.sm }}>
           <SectionTitle
-            title={`${visible.length} opportunit${
-              visible.length === 1 ? 'y' : 'ies'
-            } ranked`}
+            title={
+              isBoard
+                ? `Today's top ${visible.length} hot items`
+                : `${visible.length} opportunit${
+                    visible.length === 1 ? 'y' : 'ies'
+                  } ranked`
+            }
             subtitle={
-              totalResults
-                ? `From ${totalResults.toLocaleString()} live Amazon results${
-                    wholesaleCount
-                      ? ` and ${wholesaleCount} wholesale quotes`
-                      : ''
-                  }. Ranked by ${SORT_LABELS[sort].toLowerCase()}.`
-                : 'Live Amazon results with matched wholesale quotes, ranked by '
+              isBoard
+                ? boardKeywords.length
+                  ? `Live data across ${boardKeywords.length} niche${
+                      boardKeywords.length === 1 ? '' : 's'
+                    }: ${boardKeywords.join(', ')}. Ranked by ${
+                      SORT_LABELS[sort].toLowerCase()
+                    }.`
+                  : 'Live Amazon results with matched wholesale quotes, ranked by '
                     + SORT_LABELS[sort].toLowerCase() +
                     '.'
+                : totalResults
+                  ? `From ${totalResults.toLocaleString()} live Amazon results${
+                      wholesaleCount
+                        ? ` and ${wholesaleCount} wholesale quotes`
+                        : ''
+                    }. Ranked by ${SORT_LABELS[sort].toLowerCase()}.`
+                  : 'Live Amazon results with matched wholesale quotes, ranked by '
+                      + SORT_LABELS[sort].toLowerCase() +
+                      '.'
             }
             right={
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>

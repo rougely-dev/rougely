@@ -32,6 +32,25 @@ function apiUrl(params: Record<string, string | number | undefined>) {
   return `${BASE}?${search.toString()}`;
 }
 
+export type BoardResponse = OpportunityResponse & {
+  /** the seed keywords that have been scraped into the board so far */
+  keywords?: string[];
+  /** true while more keywords are still being added to the board */
+  partial?: boolean;
+  refreshing?: boolean;
+};
+
+export async function fetchBoard(signal?: AbortSignal): Promise<BoardResponse> {
+  const res = await fetch('/api/board', { signal });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(
+      data?.error || `Live data request failed with status ${res.status}.`,
+    );
+  }
+  return data as BoardResponse;
+}
+
 export async function fetchOpportunities(params: {
   keyword?: string;
   asins?: string[];

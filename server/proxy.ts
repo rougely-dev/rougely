@@ -49,6 +49,38 @@ export async function ensureScraper(): Promise<void> {
   }
 }
 
+export async function proxyBoard(): Promise<Response> {
+  await ensureScraper();
+
+  const request = () =>
+    fetch(`${BASE}/board`, { signal: AbortSignal.timeout(120000) });
+
+  let res: Response;
+  try {
+    res = await request();
+  } catch {
+    await ensureScraper();
+    try {
+      res = await request();
+    } catch (error) {
+      throw new Error(
+        `Could not reach the live data service: ${
+          error instanceof Error ? error.message : 'network error'
+        }`,
+      );
+    }
+  }
+
+  const body = await res.text();
+  return new Response(body, {
+    status: res.status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+    },
+  });
+}
+
 export async function proxyOpportunities(
   query: URLSearchParams,
 ): Promise<Response> {
