@@ -1,0 +1,320 @@
+import React, { useMemo } from 'react';
+import {
+  View,
+  Text,
+  Image,
+  ScrollView,
+  StyleSheet,
+  Linking,
+  Pressable,
+  useWindowDimensions,
+} from 'react-native';
+import { useLocalSearchParams, useRouter } from 'expo-router';
+import {
+  ArrowLeft,
+  ExternalLink,
+  Bookmark,
+  BookmarkCheck,
+  GitCompare,
+  TrendingUp,
+  TrendingDown,
+  Minus,
+} from 'lucide-react-native';
+import { PRODUCTS } from '@/data/products';
+import { calculateRoi, money, compactNumber } from '@/lib/roi';
+import { useApp } from '@/lib/store';
+import { radius, space, palette } from '@/constants/theme';
+import { RoiBadge } from '@/components/OpportunityCard';
+import { Card, Pill, SectionTitle, Button } from '@/components/ui';
+
+export default function ProductDetailScreen() {
+  const { id } = useLocalSearchParams<{ id: string }>();
+  const router = useRouter();
+  const { colors, assumptions, saved, toggleSaved, compare, toggleCompare } =
+    useApp();
+  const { width } = useWindowDimensions();
+  const isWide = width > 800;
+
+  const product = PRODUCTS.find((p) => p.id === id);
+  const roi = useMemo(
+    () => (product ? calculateRoi(product, assumptions) : null),
+    [product, assumptions],
+  );
+
+  if (!product || !roi) {
+    return (
+      <View style={{ flex: 1, backgroundColor: colors.bg, padding: space.xl }}>
+        <Text style={{ color: colors.text, fontSize: 16, fontWeight: '700' }}>
+          Product not found
+        </Text>
+        <Pressable onPress={() => router.back()} style={{ marginTop: 12 }}>
+          <Text style={{ color: palette.accent, fontWeight: '700' }}>Go back</Text>
+        </Pressable>
+      </View>
+    );
+  }
+
+  const isSaved = saved.includes(product.id);
+  const isCompared = compare.includes(product.id);
+  const thinMargin = roi.marginPct < assumptions.targetMarginPct;
+
+  const breakdown = [
+    { label: 'Amazon selling price', value: money(product.amazonPrice), tone: colors.text },
+    {
+      label: 'Wholesale cost (mid)',
+      value: `-${money(roi.wholesaleCost)}`,
+      tone: colors.textMuted,
+    },
+    {
+      label: `Referral fee (${assumptions.referralFeePct}%)`,
+      value: `-${money(roi.referralFee)}`,
+      tone: colors.textMuted,
+    },
+    {
+      label: 'FBA fulfilment',
+      value: `-${money(roi.fbaFee)}`,
+      tone: colors.textMuted,
+    },
+    {
+      label: 'Shipping (incl. weight)',
+      value: `-${money(roi.shipping)}`,
+      tone: colors.textMuted,
+    },
+    {
+      label: 'Prep & packaging',
+      value: `-${money(roi.prep)}`,
+      tone: colors.textMuted,
+    },
+    {
+      label: 'Total cost',
+      value: money(roi.totalCost),
+      tone: colors.text,
+    },
+    {
+      label: 'Profit per unit',
+      value: money(roi.profitPerUnit),
+      tone: roi.profitPerUnit >= 0 ? palette.green : palette.red,
+    },
+  ];
+
+  const stats = [
+    { label: 'Monthly units', value: compactNumber(product.monthlySales) },
+    { label: 'Best sellers rank', value: `#${product.salesRank}` },
+    { label: 'Monthly revenue', value: `$${compactNumber(roi.monthlyRevenue)}` },
+    { label: 'Monthly profit', value: `$${compactNumber(roi.monthlyProfit)}` },
+    { label: 'Rating', value: `${product.rating} ★` },
+    { label: 'Reviews', value: compactNumber(product.reviewCount) },
+    { label: 'Competitors', value: `${product.competitorCount}` },
+    { label: 'Demand stability', value: `${product.demandStability}/100` },
+  ];
+
+  return (
+    <ScrollView
+      style={{ flex: 1, backgroundColor: colors.bg }}
+      contentContainerStyle={{
+        padding: space.lg,
+        gap: space.lg,
+        maxWidth: 1100,
+        width: '100%',
+        alignSelf: 'center',
+      }}
+    >
+      <Pressable
+        onPress={() => router.back()}
+        style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
+      >
+        <ArrowLeft size={16} color={colors.textMuted} />
+        <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: '700' }}>
+          Back to results
+        </Text>
+      </Pressable>
+
+      <Card style={{ gap: space.md }}>
+        <View style={{ flexDirection: isWide ? 'row' : 'column', gap: space.lg }}>
+          <Image
+            source={{ uri: product.image }}
+            style={[
+              styles.hero,
+              isWide ? { width: 240, height: 240 } : { width: '100%', height: 220 },
+            ]}
+          />
+          <View style={{ flex: 1, gap: space.sm }}>
+            <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '700' }}>
+              {product.brand} · {product.category} · ASIN {product.asin}
+            </Text>
+            <Text style={{ color: colors.text, fontSize: 22, fontWeight: '800', lineHeight: 28 }}>
+              {product.title}
+            </Text>
+            <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+              <Pill
+                label={product.momentum}
+                tone={
+                  product.momentum === 'Rising'
+                    ? 'good'
+                    : product.momentum === 'Falling'
+                      ? 'bad'
+                      : 'warn'
+                }
+              />
+              <Pill
+                label={`${product.competition} competition`}
+                tone={
+                  product.competition === 'Low'
+                    ? 'good'
+                    : product.competition === 'High'
+                      ? 'bad'
+                      : 'warn'
+                }
+              />
+              <Pill label={`${product.supplier} supplier`} />
+              {product.tags.map((t) => (
+                <Pill key={t} label={t} tone="accent" />
+              ))}
+            </View>
+            <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>
+              {product.notes}
+            </Text>
+          </View>
+        </View>
+
+        <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+          <Button
+            label={isSaved ? 'Saved' : 'Save product'}
+            variant={isSaved ? 'primary' : 'outline'}
+            icon={
+              isSaved ? (
+                <BookmarkCheck size={14} color={isSaved ? '#fff' : colors.text} />
+              ) : (
+                <Bookmark size={14} color={colors.text} />
+              )
+            }
+            onPress={() => toggleSaved(product.id)}
+          />
+          <Button
+            label={isCompared ? 'In comparison' : 'Compare'}
+            variant="outline"
+            icon={<GitCompare size={14} color={colors.text} />}
+            onPress={() => toggleCompare(product.id)}
+          />
+          <Button
+            label="View on Amazon"
+            variant="outline"
+            icon={<ExternalLink size={14} color={colors.text} />}
+            onPress={() => Linking.openURL(product.amazonUrl)}
+          />
+          <Button
+            label={`Find on ${product.supplier}`}
+            variant="primary"
+            icon={<ExternalLink size={14} color="#fff" />}
+            onPress={() => Linking.openURL(product.supplierSearchUrl)}
+          />
+        </View>
+      </Card>
+
+      <View style={{ flexDirection: isWide ? 'row' : 'column', gap: space.lg }}>
+        <Card style={{ flex: 1, gap: space.md }}>
+          <SectionTitle title="Amazon demand signals" subtitle="Last 30 days" />
+          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.lg }}>
+            {stats.map((s) => (
+              <View key={s.label} style={{ minWidth: 110, gap: 2 }}>
+                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                  {s.label.toUpperCase()}
+                </Text>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                  {s.value}
+                </Text>
+              </View>
+            ))}
+          </View>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            {product.salesGrowth > 5 ? (
+              <TrendingUp size={18} color={palette.green} />
+            ) : product.salesGrowth < -5 ? (
+              <TrendingDown size={18} color={palette.red} />
+            ) : (
+              <Minus size={18} color={palette.amber} />
+            )}
+            <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', flex: 1 }}>
+              {product.rankChange < 0
+                ? `Ranked up ${Math.abs(product.rankChange)} places this month`
+                : `Rank dropped ${Math.abs(product.rankChange)} places this month`}
+              {' · '}
+              {product.salesGrowth > 0 ? '+' : ''}
+              {product.salesGrowth}% unit growth
+            </Text>
+          </View>
+        </Card>
+
+        <Card style={{ flex: 1, gap: space.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+            <SectionTitle title="Unit economics" subtitle="Per unit, at current assumptions" />
+            <RoiBadge roi={roi.roiPct} />
+          </View>
+          {breakdown.map((b, i) => (
+            <View
+              key={b.label}
+              style={{
+                flexDirection: 'row',
+                justifyContent: 'space-between',
+                paddingTop: i === 0 ? 0 : 8,
+                borderTopWidth: i === 0 ? 0 : 1,
+                borderTopColor: colors.border,
+              }}
+            >
+              <Text style={{ color: colors.textMuted, fontSize: 13 }}>{b.label}</Text>
+              <Text style={{ color: b.tone, fontSize: 13, fontWeight: '700' }}>
+                {b.value}
+              </Text>
+            </View>
+          ))}
+          {thinMargin ? (
+            <Text style={{ color: palette.amber, fontSize: 12, fontWeight: '700' }}>
+              Net margin {Math.round(roi.marginPct)}% is below your target of{' '}
+              {assumptions.targetMarginPct}%.
+            </Text>
+          ) : null}
+        </Card>
+      </View>
+
+      <Card style={{ gap: space.sm }}>
+        <SectionTitle title="Sourcing" subtitle="Where to buy it cheap" />
+        <View style={{ flexDirection: 'row', gap: space.lg, flexWrap: 'wrap' }}>
+          <View style={{ gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+              QUOTE RANGE
+            </Text>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+              {money(product.wholesaleLow)} – {money(product.wholesaleHigh)}
+            </Text>
+          </View>
+          <View style={{ gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+              SUPPLIER
+            </Text>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+              {product.supplier}
+            </Text>
+          </View>
+          <View style={{ gap: 2 }}>
+            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+              UNIT WEIGHT
+            </Text>
+            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+              {product.weightKg} kg
+            </Text>
+          </View>
+        </View>
+        <Button
+          label={`Search ${product.supplier} for this product`}
+          variant="primary"
+          icon={<ExternalLink size={14} color="#fff" />}
+          onPress={() => Linking.openURL(product.supplierSearchUrl)}
+        />
+      </Card>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  hero: { borderRadius: radius.lg, backgroundColor: '#e2e8f0' },
+});

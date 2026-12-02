@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "ideavo-expo",
-    "slug": "ideavo-expo",
+    "name": "RougeScout",
+    "slug": "rougescout",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "myapp",
+    "scheme": "rougescout",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
@@ -14,7 +14,11 @@
     "web": {
       "bundler": "metro",
       "output": "single",
-      "favicon": "./assets/images/favicon.png"
+      "favicon": "./assets/images/favicon.png",
+      "name": "RougeScout",
+      "shortName": "RougeScout",
+      "themeColor": "#e11d48",
+      "backgroundColor": "#0b1020"
     },
     "plugins": [
       "expo-router",

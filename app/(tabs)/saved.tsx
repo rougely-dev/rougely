@@ -1,0 +1,145 @@
+import React, { useMemo } from 'react';
+import {
+  View,
+  Text,
+  ScrollView,
+  FlatList,
+  useWindowDimensions,
+  Pressable,
+} from 'react-native';
+import { useRouter } from 'expo-router';
+import { Compass, Trash2 } from 'lucide-react-native';
+import { PRODUCTS } from '@/data/products';
+import { calculateRoi, compactNumber } from '@/lib/roi';
+import { useApp } from '@/lib/store';
+import { space, palette } from '@/constants/theme';
+import { OpportunityCard } from '@/components/OpportunityCard';
+import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
+
+export default function SavedScreen() {
+  const { colors, saved, assumptions, toggleSaved, clearCompare } = useApp();
+  const router = useRouter();
+  const { width } = useWindowDimensions();
+  const isWide = width > 900;
+
+  const items = useMemo(
+    () =>
+      saved
+        .map((id) => PRODUCTS.find((p) => p.id === id))
+        .filter(Boolean)
+        .map((p) => ({ product: p!, roi: calculateRoi(p!, assumptions) }))
+        .sort((a, b) => b.roi.roiPct - a.roi.roiPct),
+    [saved, assumptions],
+  );
+
+  const totalProfit = items.reduce((s, i) => s + i.roi.monthlyProfit, 0);
+  const avgRoi = items.length
+    ? items.reduce((s, i) => s + i.roi.roiPct, 0) / items.length
+    : 0;
+
+  return (
+    <View style={{ flex: 1, backgroundColor: colors.bg }}>
+      <FlatList
+        data={items}
+        keyExtractor={(i) => i.product.id}
+        numColumns={isWide ? 2 : 1}
+        columnWrapperStyle={isWide ? { gap: space.lg } : undefined}
+        contentContainerStyle={{
+          padding: space.lg,
+          gap: space.lg,
+          maxWidth: 1400,
+          width: '100%',
+          alignSelf: 'center',
+        }}
+        ListHeaderComponent={
+          items.length ? (
+            <View style={{ gap: space.lg }}>
+              <Card style={{ gap: space.md }}>
+                <SectionTitle
+                  title="Saved opportunities"
+                  subtitle="Your shortlist with live ROI under the current assumptions."
+                />
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.lg }}>
+                  <Summary
+                    label="Products saved"
+                    value={`${items.length}`}
+                  />
+                  <Summary
+                    label="Average ROI"
+                    value={`${Math.round(avgRoi)}%`}
+                    tone={palette.accent}
+                  />
+                  <Summary
+                    label="Est. monthly profit"
+                    value={`$${compactNumber(totalProfit)}`}
+                    tone={palette.green}
+                  />
+                  <Summary
+                    label="Est. monthly revenue"
+                    value={`$${compactNumber(
+                      items.reduce((s, i) => s + i.roi.monthlyRevenue, 0),
+                    )}`}
+                  />
+                </View>
+              </Card>
+              <View style={{ flexDirection: 'row', gap: space.sm }}>
+                <Button
+                  label="Compare shortlist"
+                  variant="outline"
+                  onPress={() => router.push('/(tabs)/compare')}
+                />
+                <Button
+                  label="Clear all saved"
+                  variant="ghost"
+                  icon={<Trash2 size={14} color={colors.textMuted} />}
+                  onPress={() => saved.forEach((id) => toggleSaved(id))}
+                />
+              </View>
+            </View>
+          ) : null
+        }
+        ListEmptyComponent={
+          <EmptyState
+            title="Nothing saved yet"
+            body="Tap Save on any opportunity card to build a shortlist. Saved products stay on this device, so you can pick up where you left off."
+            action={
+              <Button
+                label="Browse opportunities"
+                variant="outline"
+                icon={<Compass size={14} color={colors.text} />}
+                onPress={() => router.push('/(tabs)')}
+              />
+            }
+          />
+        }
+        renderItem={({ item, index }) => (
+          <View style={isWide ? { flex: 1 } : undefined}>
+            <OpportunityCard product={item.product} roi={item.roi} rank={index + 1} />
+          </View>
+        )}
+      />
+    </View>
+  );
+}
+
+function Summary({
+  label,
+  value,
+  tone,
+}: {
+  label: string;
+  value: string;
+  tone?: string;
+}) {
+  const { colors } = useApp();
+  return (
+    <View style={{ gap: 2, minWidth: 120 }}>
+      <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+        {label.toUpperCase()}
+      </Text>
+      <Text style={{ fontSize: 20, fontWeight: '900', color: tone ?? colors.text }}>
+        {value}
+      </Text>
+    </View>
+  );
+}
