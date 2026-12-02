@@ -12,6 +12,16 @@ npm run start     # listens on PORT (default 8080)
 Bun works just as well if you prefer it, but the production build uses
 `esbuild` and plain Node so it runs on any host that only offers Node.
 
+## If the build fails with "bun run build:web"
+
+Some hosts detect Bun from a `bun.lock` file and then try to build with Bun.
+The repository deliberately does not commit `bun.lock`, so the host picks
+Node instead. If you ever add it back, delete it before pushing:
+
+```bash
+git rm --cached bun.lock && rm bun.lock
+```
+
 ## The free options
 
 All of these have a free tier that is enough for this app. Pick whichever
