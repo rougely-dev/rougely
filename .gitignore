@@ -1,6 +1,11 @@
 # dependencies
 node_modules/
 
+# Bun lockfile is intentionally not committed. Render detects Bun from it and
+# then tries to build with Bun, which the production build does not use.
+bun.lock
+bun.lockb
+
 # expo
 .expo/
 dist/
