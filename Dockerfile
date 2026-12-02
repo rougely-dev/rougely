@@ -1,14 +1,14 @@
 # Rougely — single container running the web app and the live data API.
-FROM oven/bun:1.2-alpine AS build
+FROM node:22-alpine AS build
 WORKDIR /app
 
-COPY package.json bun.lock ./
-RUN bun install --frozen-lockfile
+COPY package.json package-lock.json ./
+RUN npm ci --legacy-peer-deps
 
 COPY . .
-RUN bun run build:web && bun run build:server
+RUN npm run build:web && npm run build:server
 
-FROM oven/bun:1.2-alpine
+FROM node:22-alpine
 WORKDIR /app
 ENV NODE_ENV=production
 ENV PORT=8080
@@ -23,4 +23,4 @@ COPY --from=build /app/node_modules ./node_modules
 RUN mkdir -p /app/.data/scrape-cache
 
 EXPOSE 8080
-CMD ["bun", "run", "server-dist/standalone.js"]
+CMD ["node", "server-dist/standalone.js"]

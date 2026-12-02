@@ -3,6 +3,9 @@
   "main": "expo-router/entry",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "dev": "bun run scripts/dev.ts",
     "dev:web": "EXPO_NO_TELEMETRY=1 expo start --port 4000 --host lan",

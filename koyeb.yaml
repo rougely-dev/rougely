@@ -6,8 +6,6 @@
 # The app listens on the port Koyeb injects through the PORT variable.
 docker:
   dockerfile: Dockerfile
-  build_args:
-    BUN_VERSION: "1.2"
 ports:
   - 8080
 healthcheck:
