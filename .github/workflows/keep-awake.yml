@@ -1,0 +1,37 @@
+name: Keep Rougely awake
+
+# Render's free tier puts the service to sleep after 15 minutes of inactivity.
+# The first visitor after a sleep waits about a minute while the machine boots
+# and the live scrape restarts. Pinging the health endpoint on a schedule keeps
+# the service warm so the dashboard is ready immediately.
+#
+# The endpoint is public, so this workflow needs no secrets and no permissions.
+# Scheduled workflows run for free on public repositories.
+
+on:
+  schedule:
+    # Every 10 minutes. GitHub queues scheduled runs and can be late by a few
+    # minutes under load, which is harmless for this purpose.
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+
+jobs:
+  ping:
+    name: Ping health endpoint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check the service is awake
+        run: |
+          URL="https://rougely.onrender.com/health"
+          echo "Pinging $URL"
+          for attempt in 1 2 3; do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 60 "$URL" || echo 000)
+            echo "attempt $attempt: HTTP $code"
+            if [ "$code" = "200" ]; then
+              echo "Service is awake."
+              exit 0
+            fi
+            sleep 30
+          done
+          echo "Service did not respond with 200."
+          exit 1
