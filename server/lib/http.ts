@@ -25,6 +25,49 @@ export function decodeEntities(value: string) {
     .replace(/&#34;/g, '"');
 }
 
+/**
+ * Amazon answers a blocked request with a 200 status and a "robot check"
+ * page instead of the real content. Treating that page as real data would
+ * produce empty or meaningless results, so it is detected and treated as a
+ * failed fetch that is worth retrying.
+ */
+export function isBlockedPage(html: string): boolean {
+  if (html.length > 20000) return false;
+  return (
+    html.includes('api-services-support@amazon.com') ||
+    html.includes('Enter the characters you see below') ||
+    html.includes('Type the characters you see in this image') ||
+    html.includes('bm-verify') ||
+    (html.includes('s-result-item') === false &&
+      html.includes('a-container a-padding-double-large'))
+  );
+}
+
+/**
+ * Raised when Amazon answers with a robot check page instead of real content.
+ * The message is intentionally short and human readable, because it is shown
+ * to the user in the app.
+ */
+export class AmazonBlockedError extends Error {
+  constructor(message = 'Amazon is temporarily rate-limiting requests.') {
+    super(message);
+    this.name = 'AmazonBlockedError';
+  }
+}
+
+/**
+ * Raised when Amazon answers with a 5xx or 429. These are transient and worth
+ * a retry, unlike a robot check page.
+ */
+export class AmazonThrottledError extends Error {
+  status: number;
+  constructor(status: number) {
+    super(`Amazon temporarily rate-limited this request (HTTP ${status}).`);
+    this.name = 'AmazonThrottledError';
+    this.status = status;
+  }
+}
+
 export async function fetchHtml(
   url: string,
   timeoutMs = 15000,
@@ -40,20 +83,35 @@ export async function fetchHtml(
         headers,
         signal: controller.signal,
       });
-      if (res.ok) return await res.text();
-      await res.text().catch(() => undefined);
-      lastError = new Error(`${res.status} for ${url}`);
-      if (res.status < 500 && res.status !== 429 && res.status !== 503) break;
+      if (res.ok) {
+        const body = await res.text();
+        if (!isBlockedPage(body)) return body;
+        /**
+         * A robot check page is not a transient failure, it means the whole
+         * session is being throttled right now. Retrying it several times
+         * only slows the page down, so one quick retry is the most we do.
+         */
+        lastError = new AmazonBlockedError();
+        if (attempt >= 1) break;
+      } else {
+        await res.text().catch(() => undefined);
+        lastError = new AmazonThrottledError(res.status);
+        if (res.status < 500 && res.status !== 429 && res.status !== 503) break;
+      }
     } catch (e) {
       lastError = e;
     } finally {
       clearTimeout(timer);
     }
+    /**
+     * Back off for longer on every attempt, because the limiter looks at how
+     * recently the page was asked for.
+     */
     await new Promise((r) =>
-      setTimeout(r, 700 * (attempt + 1) + Math.random() * 500),
+      setTimeout(r, 1200 * 2 ** attempt + Math.random() * 900),
     );
   }
   throw lastError instanceof Error
     ? lastError
-    : new Error(`Failed to fetch ${url}`);
+    : new Error('Failed to fetch page.');
 }

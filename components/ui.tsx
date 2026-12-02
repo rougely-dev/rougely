@@ -8,6 +8,7 @@ import {
 } from 'react-native';
 import { useApp } from '@/lib/store';
 import { radius, space, palette } from '@/constants/theme';
+import { Compass } from 'lucide-react-native';
 
 export function Card({
   children,
@@ -70,7 +71,7 @@ export function Pill({
     good: { bg: colors.isDark ? '#12351f' : '#dcfce7', fg: palette.green },
     warn: { bg: colors.isDark ? '#3a2c0c' : '#fef3c7', fg: '#b45309' },
     bad: { bg: colors.isDark ? '#3b1418' : '#fee2e2', fg: palette.red },
-    accent: { bg: colors.isDark ? '#3a1220' : '#ffe4e6', fg: palette.accent },
+    accent: { bg: colors.isDark ? '#0c3328' : '#dcf5ec', fg: palette.accent },
   } as const;
   const c = map[tone];
   return (
@@ -99,12 +100,12 @@ export function Button({
   const { colors } = useApp();
   const bg =
     variant === 'primary'
-      ? palette.accent
+      ? palette.accentDark
       : variant === 'outline'
         ? 'transparent'
         : colors.surfaceAlt;
   const fg =
-    variant === 'primary' ? '#fff' : variant === 'outline' ? colors.text : colors.textMuted;
+    variant === 'primary' ? '#ffffff' : variant === 'outline' ? colors.text : colors.textMuted;
   return (
     <Pressable
       onPress={disabled ? undefined : onPress}
@@ -129,10 +130,12 @@ export function EmptyState({
   title,
   body,
   action,
+  icon,
 }: {
   title: string;
   body: string;
   action?: React.ReactNode;
+  icon?: React.ReactNode;
 }) {
   const { colors } = useApp();
   return (
@@ -140,7 +143,7 @@ export function EmptyState({
       <View
         style={[styles.emptyIcon, { backgroundColor: colors.surfaceAlt }]}
       >
-        <Text style={{ fontSize: 30 }}>🧭</Text>
+        {icon ?? <Compass size={26} color={palette.accent} />}
       </View>
       <Text style={[styles.emptyTitle, { color: colors.text }]}>{title}</Text>
       <Text style={[styles.emptyBody, { color: colors.textMuted }]}>{body}</Text>

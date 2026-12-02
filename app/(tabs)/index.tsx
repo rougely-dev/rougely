@@ -8,6 +8,7 @@ import {
   FlatList,
   Pressable,
   ActivityIndicator,
+  Image,
   useWindowDimensions,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -60,6 +61,8 @@ export default function DiscoverScreen() {
   const isWide = width > 900;
   const [input, setInput] = useState(query.text);
   const [showFilters, setShowFilters] = useState(false);
+  const [showWarnings, setShowWarnings] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [importNote, setImportNote] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -70,6 +73,22 @@ export default function DiscoverScreen() {
   const [wholesaleCount, setWholesaleCount] = useState(0);
   const requestId = useRef(0);
   const lastRequested = useRef('');
+
+  /**
+   * Amazon rate-limiting produces one message per failed request. The user
+   * only needs the short summary up front, with the technical detail hidden
+   * behind the "Details" toggle.
+   */
+  const summaryText = useMemo(() => {
+    if (!warnings.length) return '';
+    const throttled = warnings.filter((w) =>
+      /rate-limit|Blocked by Amazon|temporarily rate-limited/i.test(w),
+    ).length;
+    if (throttled) {
+      return `Amazon is rate-limiting some requests right now. The ${scored.length} opportunities below still use real live data, and the list refreshes automatically.`;
+    }
+    return `${warnings.length} live field${warnings.length === 1 ? '' : 's'} could not be refreshed. The opportunities below still use real data.`;
+  }, [warnings, scored.length]);
 
   const runSearch = useCallback(
     async (text: string, source: string) => {
@@ -98,10 +117,28 @@ export default function DiscoverScreen() {
         }));
         setScored(next);
         mergeProducts(response.opportunities);
-        setWarnings(response.errors ?? []);
+        /**
+         * Amazon rate-limiting produces one message per failed request, which
+         * floods the screen. Only the summary lines are shown, and the
+         * technical detail stays behind a "Details" toggle.
+         */
+        const all = response.errors ?? [];
+        setWarnings(all);
+        setRefreshing(Boolean(response.refreshing));
         setFetchedAt(response.fetchedAt ?? null);
         setTotalResults(response.totalSearchResults ?? null);
         setWholesaleCount(response.wholesaleOfferCount ?? 0);
+        /**
+         * The service serves the previous successful scrape instantly and
+         * refreshes in the background. Fetch again shortly afterwards to
+         * pick up the fresher data.
+         */
+        if (response.refreshing) {
+          setTimeout(() => {
+            lastRequested.current = '';
+            runSearch(trimmed, source);
+          }, 25000);
+        }
       } catch (e) {
         if (id !== requestId.current) return;
         setError(
@@ -156,7 +193,12 @@ export default function DiscoverScreen() {
 
   const visible = useMemo(() => {
     const filtered = scored.filter(({ product, roi }) => {
-      if (roi.roiPct < filters.minRoi) return false;
+      /**
+       * A minimum ROI of zero means "no minimum". Listings that lose money
+       * are still shown, because hiding them by default would quietly shrink
+       * the results and hide the truth about what is not worth selling.
+       */
+      if (filters.minRoi > 0 && roi.roiPct < filters.minRoi) return false;
       if (roi.competitionScore > filters.maxCompetitionScore) return false;
       if (filters.category && product.category !== filters.category) return false;
       if (product.amazonPrice < filters.minPrice) return false;
@@ -248,6 +290,29 @@ export default function DiscoverScreen() {
   const renderHeader = (
     <View style={{ gap: space.lg }}>
       <Card style={{ gap: space.md }}>
+        <View
+          style={[
+            styles.brandRow,
+            { borderColor: colors.border, backgroundColor: colors.surfaceAlt },
+          ]}
+        >
+          <Image
+            source={require('@/assets/images/logo.png')}
+            style={styles.brandMark}
+            resizeMode="contain"
+            accessibilityLabel="Rougely logo"
+          />
+          <View style={{ flex: 1, gap: 4 }}>
+            <Text style={[styles.brandName, { color: colors.text }]}>
+              Rougely
+            </Text>
+            <Text style={[styles.brandTag, { color: colors.textMuted }]}>
+              Live Amazon demand matched to real wholesale quotes, ranked by
+              true landed-cost ROI.
+            </Text>
+          </View>
+        </View>
+
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
           <Sparkles size={18} color={palette.accent} />
           <Text style={[styles.heroTitle, { color: colors.text }]}>
@@ -369,7 +434,7 @@ export default function DiscoverScreen() {
             }
           />
           <Stepper
-            label="Minimum ROI %"
+            label="Minimum ROI % (0 = show all)"
             value={filters.minRoi}
             step={10}
             min={0}
@@ -388,9 +453,9 @@ export default function DiscoverScreen() {
           <Stepper
             label="Max Amazon price"
             value={filters.maxPrice}
-            step={5}
+            step={25}
             min={5}
-            max={150}
+            max={1000}
             prefix="$"
             onChange={(v) => setFilters({ maxPrice: v })}
           />
@@ -525,18 +590,45 @@ export default function DiscoverScreen() {
       ) : null}
 
       {warnings.length ? (
-        <Card style={{ gap: 6, borderColor: palette.amber }}>
-          <Text style={{ color: palette.amber, fontWeight: '700', fontSize: 13 }}>
-            Partial data
-          </Text>
-          {warnings.map((w) => (
+        <Card style={{ gap: 8, borderColor: palette.amber }}>
+          <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
             <Text
-              key={w}
-              style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}
+              style={{
+                color: palette.amber,
+                fontWeight: '700',
+                fontSize: 13,
+                lineHeight: 19,
+                flex: 1,
+              }}
             >
-              {w}
+              {summaryText}
             </Text>
-          ))}
+            <Pressable
+              onPress={() => setShowWarnings((v) => !v)}
+              hitSlop={8}
+              accessibilityRole="button"
+            >
+              <Text
+                style={{
+                  color: palette.accent,
+                  fontWeight: '600',
+                  fontSize: 12,
+                }}
+              >
+                {showWarnings ? 'Hide' : 'Details'}
+              </Text>
+            </Pressable>
+          </View>
+          {showWarnings
+            ? warnings.map((w) => (
+                <Text
+                  key={w}
+                  style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}
+                >
+                  {w}
+                </Text>
+              ))
+            : null}
         </Card>
       ) : null}
 
@@ -567,7 +659,7 @@ export default function DiscoverScreen() {
                     color: palette.green,
                   }}
                 >
-                  LIVE
+                  {refreshing ? 'UPDATING' : 'LIVE'}
                 </Text>
               </View>
             }
@@ -765,6 +857,17 @@ function Stepper({
 const styles = StyleSheet.create({
   heroTitle: { fontSize: 19, fontWeight: '800', flex: 1 },
   heroBody: { fontSize: 13, lineHeight: 19 },
+  brandRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    padding: 12,
+    borderRadius: radius.md,
+    borderWidth: 1,
+  },
+  brandMark: { width: 52, height: 52 },
+  brandName: { fontSize: 20, fontWeight: '900', letterSpacing: 0.5 },
+  brandTag: { fontSize: 12, lineHeight: 17 },
   inputLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.4 },
   searchRow: {
     flexDirection: 'row',

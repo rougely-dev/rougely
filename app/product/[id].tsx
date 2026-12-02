@@ -195,7 +195,14 @@ export default function ProductDetailScreen() {
                       : 'warn'
                 }
               />
-              <Pill label={`${product.supplier} supplier`} />
+              <Pill
+                label={
+                  product.supplierOfferUrl
+                    ? `${product.supplier} quote`
+                    : 'Alibaba / 1688 sourcing'
+                }
+                tone={product.supplierOfferUrl ? 'accent' : 'neutral'}
+              />
               {product.tags.map((t) => (
                 <Pill key={t} label={t} tone="accent" />
               ))}
@@ -232,7 +239,7 @@ export default function ProductDetailScreen() {
             onPress={() => Linking.openURL(product.amazonUrl)}
           />
           <Button
-            label={`Find on ${product.supplier}`}
+            label="Find on Alibaba / 1688"
             variant="primary"
             icon={<ExternalLink size={14} color="#fff" />}
             onPress={() => Linking.openURL(product.supplierSearchUrl)}
@@ -390,7 +397,7 @@ export default function ProductDetailScreen() {
             </Text>
             <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
               <Button
-                label={`Search ${product.supplier}`}
+                label="Search Alibaba / 1688"
                 variant="primary"
                 icon={<ExternalLink size={14} color="#fff" />}
                 onPress={() => Linking.openURL(product.supplierSearchUrl)}
@@ -410,5 +417,5 @@ export default function ProductDetailScreen() {
 }
 
 const styles = StyleSheet.create({
-  hero: { borderRadius: radius.lg, backgroundColor: '#e2e8f0' },
+  hero: { borderRadius: radius.lg, backgroundColor: '#d7e7e0' },
 });

@@ -144,7 +144,7 @@ export default function AssumptionsScreen() {
           }
         />
         <NumberField
-          label="Minimum ROI"
+          label="Minimum ROI (0 = show all)"
           value={filters.minRoi}
           suffix="%"
           step={10}

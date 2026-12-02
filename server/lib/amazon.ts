@@ -1,4 +1,10 @@
-import { fetchHtml, decodeEntities } from './http';
+import {
+  fetchHtml,
+  decodeEntities,
+  isBlockedPage,
+  AmazonBlockedError,
+} from './http';
+import { fetchAmazonPage } from './session';
 
 export type AmazonSearchHit = {
   asin: string;
@@ -94,15 +100,30 @@ export function parseDetailPage(html: string, asin: string): AmazonDetail {
       (html.match(/priceToPay[\s\S]{0,300}?a-offscreen">\$([\d,.]+)/) || [])[1] ||
         '',
     );
-  const bsrMatch = html.match(
-    /Best Sellers Rank[\s\S]{0,600}?#([\d,]+)\s*in\s*([^<]{3,80}?)\s*\(/,
-  );
+  const bsrMatch =
+    html.match(
+      /Best Sellers Rank[\s\S]{0,600}?#([\d,]+)\s*in\s*([^<]{3,80}?)\s*\(/,
+    ) ||
+    html.match(
+      /Best Sellers Rank[\s\S]{0,900}?#([\d,]+)\s*in\s*([^<]{3,80}?)\s*&nbsp;/,
+    );
   const bsr = parseNumber(bsrMatch?.[1] || '');
   const bsrCategory = bsrMatch?.[2]?.trim() || null;
   const rating = parseNumber((html.match(/([\d.]+) out of 5 stars/) || [])[1] || '');
-  const reviewCount = parseNumber(
-    (html.match(/([\d,]+) global ratings/) || [])[1] || '',
-  );
+  /**
+   * Amazon renders the review count in several different places depending on
+   * the page layout, so several patterns are tried before giving up.
+   */
+  const reviewCount =
+    parseNumber(
+      (html.match(/([\d,]+) global ratings/) || [])[1] || '',
+    ) ||
+    parseNumber(
+      (html.match(/id="acrCustomerReviewText"[^>]*>\s*([\d,]+)/) || [])[1] ||
+        '',
+    ) ||
+    parseNumber((html.match(/([\d,]+)\s*ratings/) || [])[1] || '') ||
+    parseNumber((html.match(/([\d,]+)\s*reviews/) || [])[1] || '');
   const boughtText =
     (html.match(/([\d.,]+[KkMm]?\+?)\s*bought in past month/) || [])[1] || null;
   const weightText = (
@@ -156,15 +177,54 @@ export async function searchAmazon(keyword: string): Promise<{
   hits: AmazonSearchHit[];
   totalResults: number | null;
 }> {
-  const url = `https://www.amazon.com/gp/search?keywords=${encodeURIComponent(
-    keyword,
-  )}`;
-  const html = await fetchHtml(url, 20000);
-  return parseSearchPage(html);
+  /**
+   * Several search URLs are tried in turn. Amazon rate-limits by URL shape as
+   * well as by frequency, so rotating through these variants usually finds one
+   * that still answers instead of failing the whole search.
+   */
+  const q = encodeURIComponent(keyword);
+  const urls = [
+    `https://www.amazon.com/gp/search?keywords=${q}&ref=nb_sb_noss`,
+    `https://www.amazon.com/s?k=${q}`,
+    `https://www.amazon.com/gp/search?keywords=${q}`,
+    `https://www.amazon.com/gp/aw/s?k=${q}`,
+  ];
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const url = urls[attempt % urls.length];
+    try {
+      const html = await fetchAmazonPage(url, {
+        timeoutMs: 15000,
+        attempts: attempt === 0 ? 3 : 2,
+      });
+      if (isBlockedPage(html)) {
+        lastError = new AmazonBlockedError();
+        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        continue;
+      }
+      const parsed = parseSearchPage(html);
+      if (parsed.hits.length) return parsed;
+      lastError = new Error('Amazon search returned no listings.');
+    } catch (e) {
+      lastError = e;
+    }
+    await new Promise((r) =>
+      setTimeout(r, 1200 * (attempt + 1) + Math.random() * 800),
+    );
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Failed to search Amazon for ${keyword}`);
 }
 
 export async function fetchAmazonDetail(asin: string): Promise<AmazonDetail> {
-  const html = await fetchHtml(`https://www.amazon.com/dp/${asin}`, 20000);
+  const html = await fetchAmazonPage(`https://www.amazon.com/dp/${asin}`, {
+    timeoutMs: 15000,
+    attempts: 3,
+  });
+  if (isBlockedPage(html)) {
+    throw new AmazonBlockedError();
+  }
   return parseDetailPage(html, asin);
 }
 
@@ -213,18 +273,23 @@ export function parseBestsellerPage(html: string): AmazonSearchHit[] {
 }
 
 export async function fetchBestsellerFallback(): Promise<AmazonSearchHit[]> {
+  const collected: AmazonSearchHit[] = [];
+  const seen = new Set<string>();
   for (const slug of CATEGORY_SLUGS) {
     try {
-      const html = await fetchHtml(
+      const html = await fetchAmazonPage(
         `https://www.amazon.com/gp/bestsellers/${slug}/`,
-        20000,
-        2,
+        { timeoutMs: 15000, attempts: 2 },
       );
       const hits = parseBestsellerPage(html);
-      if (hits.length) return hits;
+      for (const hit of hits) {
+        if (seen.has(hit.asin)) continue;
+        seen.add(hit.asin);
+        collected.push(hit);
+      }
     } catch {
       continue;
     }
   }
-  return [];
+  return collected;
 }

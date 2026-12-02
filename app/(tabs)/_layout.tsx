@@ -1,9 +1,27 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
-import { View, Pressable, Text, StyleSheet } from 'react-native';
-import { Compass, Bookmark, SlidersHorizontal, GitCompare, Moon, Sun } from 'lucide-react-native';
+import { View, Pressable, Text, StyleSheet, Image } from 'react-native';
+import {
+  Compass,
+  Bookmark,
+  SlidersHorizontal,
+  GitCompare,
+  Moon,
+  Sun,
+} from 'lucide-react-native';
 import { useApp } from '@/lib/store';
 import { palette, radius } from '@/constants/theme';
+
+function BrandHeader() {
+  return (
+    <Image
+      source={require('@/assets/images/logo.png')}
+      style={styles.brandMark}
+      resizeMode="contain"
+      accessibilityLabel="Rougely"
+    />
+  );
+}
 
 export default function TabLayout() {
   const { colors, mode, toggleTheme } = useApp();
@@ -31,7 +49,7 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Discover',
-          headerTitle: 'Rougely',
+          headerTitle: () => <BrandHeader />,
           tabBarIcon: ({ color, size }) => <Compass color={color} size={size} />,
         }}
       />
@@ -79,4 +97,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  brandMark: { width: 34, height: 34 },
 });

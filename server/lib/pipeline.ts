@@ -6,7 +6,13 @@ import {
   AmazonDetail,
   AmazonSearchHit,
 } from './amazon';
-import { searchWholesale, WholesaleOffer, slugify } from './wholesale';
+import {
+  searchWholesale,
+  WholesaleOffer,
+  slugify,
+  productTypePhrases,
+  ProductTypePhrase,
+} from './wholesale';
 import {
   RankSnapshot,
   previousByAsin,
@@ -196,12 +202,29 @@ export function matchWholesale(
   const scored = offers
     .map((offer) => {
       const hay = offer.title.toLowerCase();
-      let score = 0;
-      for (const token of productTokens) {
+      /**
+       * A quote from a product-type search is compared against the type
+       * phrase, because the phrase is what the supplier search was scoped to.
+       * Comparing it against the whole Amazon title would fail on wording
+       * differences ("Strip" vs "Light-Emission").
+       */
+      const source =
+        offer.specific && offer.phrase
+          ? tokens(offer.phrase)
+          : productTokens;
+      const sourceTokens = source.length ? source : productTokens;
+      let base = 0;
+      for (const token of sourceTokens) {
         if (!hay.includes(token)) continue;
         /** Generic product words carry less signal than specific ones. */
-        score += GENERIC_TOKENS.has(token) ? 0.5 : 1;
+        base += GENERIC_TOKENS.has(token) ? 0.5 : 1;
       }
+      /**
+       * A quote from a product-type search was already scoped to this kind of
+       * product, so it earns a bonus — but only if it still shares at least
+       * one word with the listing, otherwise it is a different product.
+       */
+      const score = offer.specific && base > 0 ? base + 1.5 : base;
       return { offer, score };
     })
     .sort((a, b) => b.score - a.score || a.offer.low - b.offer.low);
@@ -236,8 +259,14 @@ export function pickQuote(
   amazonPrice: number,
 ): { offer: WholesaleOffer | null; score: number; low: number; high: number } {
   if (!candidates.length) return { offer: null, score: 0, low: 0, high: 0 };
-  const plausible = candidates.filter(
-    (c) => isPlausibleQuote(c.score, c.offer.low, amazonPrice),
+  const plausible = candidates.filter((c) =>
+    isPlausibleQuote(
+      c.score,
+      c.offer.low,
+      amazonPrice,
+      c.offer.specific,
+      c.offer.high,
+    ),
   );
   if (!plausible.length) {
     return { offer: null, score: 0, low: 0, high: 0 };
@@ -261,7 +290,7 @@ export function pickQuote(
     offer: plausible[0].offer,
     score: bestScore,
     low: Math.round(low * 100) / 100,
-    high: Math.round(high * 100) / 100,
+    high: Math.round(Math.min(high, amazonPrice) * 100) / 100,
   };
 }
 
@@ -275,20 +304,39 @@ export function isPlausibleQuote(
   score: number,
   quoteLow: number,
   amazonPrice: number,
+  specific = false,
+  quoteHigh?: number,
 ): boolean {
   /** Needs at least one specific keyword, not just generic category words. */
   if (score < 1.5) return false;
   if (quoteLow <= 0) return false;
   if (amazonPrice <= 0) return false;
   const ratio = quoteLow / amazonPrice;
-  /** Wholesale should sit well below retail; above 50% it is a mismatch. */
-  if (ratio > 0.5) return false;
+  /**
+   * The quoted price range itself has to be sane. A supplier range that spans
+   * two orders of magnitude (e.g. $9.50–$512.50) mixes unrelated products, so
+   * the low end cannot be trusted as a real quote.
+   */
+  if (quoteHigh != null && quoteHigh > 0) {
+    if (quoteHigh > amazonPrice * 3) return false;
+    if (quoteHigh > quoteLow * 8) return false;
+  }
+  /**
+   * Wholesale should sit below retail. A generic keyword quote above 50% is a
+   * mismatch, but a product-type quote is the same kind of product, so it can
+   * legitimately cost more — it just means a poor margin.
+   */
+  if (ratio > (specific ? 0.95 : 0.5)) return false;
   /**
    * A quote under 5% of retail is almost always a different, cheaper product
    * that merely shares generic words ("LED", "strip"). Rejecting it keeps the
    * ROI figures honest instead of showing four-digit returns.
+   *
+   * A product-type quote was scoped to this exact kind of product, so it is
+   * allowed a wider band — branded items genuinely cost a small fraction of
+   * their retail price.
    */
-  if (ratio < 0.05) return false;
+  if (ratio < (specific ? 0.01 : 0.05)) return false;
   return true;
 }
 
@@ -462,13 +510,15 @@ export async function buildOpportunities(
       /**
        * Best Sellers is a general list, so it has to be filtered down to
        * listings that actually match the keyword. Otherwise a search for
-       * "led strip lights" would return pillowcases.
+       * "led strip lights" would return pillowcases. A single shared word is
+       * enough here, because the wholesale matcher later rejects anything
+       * that is not really the same product.
        */
       const keywordTokens = tokens(keyword);
       const relevant = fallback.filter((h) => {
         const hay = h.title.toLowerCase();
-        const hits = keywordTokens.filter((t) => hay.includes(t)).length;
-        return hits >= Math.min(2, keywordTokens.length);
+        const matched = keywordTokens.filter((t) => hay.includes(t)).length;
+        return matched >= Math.min(2, keywordTokens.length);
       });
       if (relevant.length) {
         hits = relevant;
@@ -484,7 +534,11 @@ export async function buildOpportunities(
     }
   }
 
-  const organic = hits.slice(0, limit);
+  /**
+   * Keep more candidates than the requested limit, because some search cards
+   * have no usable price and would otherwise shrink the final result list.
+   */
+  const organic = hits.slice(0, limit * 3);
   const sponsoredRatio = hits.length
     ? hits.filter((h) => h.sponsored).length / hits.length
     : 0;
@@ -503,24 +557,130 @@ export async function buildOpportunities(
   }
 
   const details = new Map<string, AmazonDetail>();
-  const targets = organic.slice(0, Math.min(organic.length, 10));
   const concurrency = 3;
+  /**
+   * Amazon throttles bursts of detail-page requests. When that happens,
+   * hammering every remaining ASIN just makes the search slow and produces a
+   * wall of identical errors. Instead the detail phase is abandoned and the
+   * search card data (title, price, rating, monthly sales) is used.
+   */
+  let detailBlocked = false;
+  let blockedCount = 0;
+
+  /** Fetch the detail page for one search hit. */
+  const loadDetail = async (hit: AmazonSearchHit) => {
+    if (detailBlocked) return false;
+    try {
+      const detail = await fetchAmazonDetail(hit.asin);
+      details.set(hit.asin, detail);
+      blockedCount = 0;
+      return true;
+    } catch (e) {
+      blockedCount += 1;
+      if (blockedCount >= 3) detailBlocked = true;
+      return false;
+    }
+  };
+
+  const targets = organic.slice(0, Math.min(organic.length, limit + 4));
   for (let i = 0; i < targets.length; i += concurrency) {
     const chunk = targets.slice(i, i + concurrency);
-    await Promise.all(
-      chunk.map(async (hit) => {
-        try {
-          const detail = await fetchAmazonDetail(hit.asin);
-          details.set(hit.asin, detail);
-        } catch (e) {
-          errors.push(
-            `Detail fetch failed for ${hit.asin}: ${e instanceof Error ? e.message : 'error'}`,
-          );
-        }
-      }),
-    );
+    await Promise.all(chunk.map(loadDetail));
+    if (detailBlocked) break;
     await new Promise((r) => setTimeout(r, 400 + Math.random() * 400));
   }
+
+  /**
+   * Some search cards have no price and their detail page may have failed, so
+   * the list can come back shorter than asked for. Top up from the remaining
+   * candidates until the requested number of priced listings is reached.
+   */
+  const pricedCount = () =>
+    organic.filter(
+      (hit) => (details.get(hit.asin)?.price ?? hit.price ?? 0) > 0,
+    ).length;
+  if (pricedCount() < limit && !detailBlocked) {
+    const extra = organic
+      .slice(targets.length)
+      .filter((hit) => !details.has(hit.asin))
+      .slice(0, Math.min(organic.length - targets.length, limit * 2));
+    for (let i = 0; i < extra.length; i += concurrency) {
+      const chunk = extra.slice(i, i + concurrency);
+      await Promise.all(chunk.map(loadDetail));
+      if (detailBlocked) break;
+      await new Promise((r) => setTimeout(r, 400 + Math.random() * 400));
+      if (pricedCount() >= limit) break;
+    }
+  }
+
+  if (detailBlocked) {
+    errors.push(
+      'Amazon is rate-limiting detail pages right now, so some extra fields (review count, category rank) could not be refreshed. Prices, sales and ROI are still live.',
+    );
+  }
+
+  /**
+   * Look up wholesale quotes using each product's own type phrase as well as
+   * the headline keyword. A "Govee TV Backlight" needs TV-backlight quotes,
+   * not the generic LED-strip pool, otherwise it ends up with no quote and
+   * therefore no ROI.
+   *
+   * The lookups are done in rounds: every product gets its best phrase
+   * looked up before any product gets its second phrase. A flat cap instead
+   * meant later products never had their phrases fetched at all, which left
+   * their listings without a quote.
+   */
+  const phraseOffers = new Map<string, WholesaleOffer[]>();
+  /** The phrases that apply to each product, most specific first. */
+  const productPhrases = new Map<string, ProductTypePhrase[]>();
+  /**
+   * Phrases are derived for every result, not just the ones that got a
+   * detail fetch. Otherwise a listing past the detail-fetch limit could never
+   * be matched to a type-specific quote and would be left without any ROI.
+   */
+  for (const hit of organic) {
+    const title = details.get(hit.asin)?.title || hit.title;
+    const phrases = productTypePhrases(title);
+    if (!phrases.length) continue;
+    productPhrases.set(hit.asin, phrases);
+  }
+  /** Hard limit on extra lookups, so a search stays fast. */
+  const maxPhraseLookups = 18;
+  const fetchedPhrases = new Set<string>();
+  let lookups = 0;
+  /**
+   * Overall time budget for the phrase lookups. A slow supplier site should
+   * not keep the user waiting after the core results are already known.
+   */
+  const phraseDeadline = Date.now() + 30000;
+
+  /** Fetch a batch of phrases from the supplier site and cache the offers. */
+  const fetchPhrases = async (keys: string[]) => {
+    const fresh = keys.filter(
+      (key) =>
+        !fetchedPhrases.has(key) &&
+        lookups < maxPhraseLookups &&
+        Date.now() < phraseDeadline,
+    );
+    if (!fresh.length) return;
+    for (const key of fresh) {
+      fetchedPhrases.add(key);
+      lookups += 1;
+    }
+    for (let i = 0; i < fresh.length; i += concurrency) {
+      const chunk = fresh.slice(i, i + concurrency);
+      await Promise.all(
+        chunk.map(async (key) => {
+          try {
+            const result = await searchWholesale(key);
+            phraseOffers.set(key, result.offers);
+          } catch {
+            /** A failed phrase lookup simply leaves that product without quotes. */
+          }
+        }),
+      );
+    }
+  };
 
   const history = readHistory();
   const previous = previousByAsin(history);
@@ -543,6 +703,56 @@ export async function buildOpportunities(
     const estimated = boughtUnits === null;
     const units = boughtUnits ?? (rank ? estimateUnitsFromRank(rank) : 0);
     staged.push({ hit, detail, price, units, estimated, rank });
+  }
+
+  /**
+   * Resolve the best quote for one listing from the keyword pool plus the
+   * product's own type-phrase pools.
+   */
+  const resolveQuote = (asin: string, title: string, price: number) => {
+    const phrases = productPhrases.get(asin) ?? [];
+    const phrasePool = phrases.flatMap((entry) =>
+      (phraseOffers.get(entry.phrase) ?? []).map((o) => ({
+        ...o,
+        specific: entry.specific,
+        phrase: entry.phrase,
+      })),
+    );
+    const pool = [...wholesaleOffers, ...phrasePool];
+    const matched = matchWholesale(pool, title);
+    /** Only trust a quote that genuinely matches this listing. */
+    return pickQuote(matched.candidates, price);
+  };
+
+  /**
+   * Most listings are covered by the headline keyword pool alone. Only the
+   * leftovers get extra type-phrase lookups, one phrase at a time, so the
+   * lookup budget goes where a quote is genuinely missing instead of being
+   * spent on every listing up front.
+   */
+  const quotes = new Map<string, ReturnType<typeof resolveQuote>>();
+  const pending = [...staged];
+  for (const item of pending) {
+    const title = item.detail?.title || item.hit.title;
+    quotes.set(item.hit.asin, resolveQuote(item.hit.asin, title, item.price));
+  }
+  for (let round = 0; round < 4; round += 1) {
+    const extra: string[] = [];
+    for (const item of pending) {
+      const asin = item.hit.asin;
+      if (quotes.get(asin)?.offer !== null) continue;
+      const entry = (productPhrases.get(asin) ?? [])[round];
+      if (!entry) continue;
+      if (!fetchedPhrases.has(entry.phrase)) extra.push(entry.phrase);
+    }
+    if (!extra.length) break;
+    await fetchPhrases([...new Set(extra)]);
+    for (const item of pending) {
+      const asin = item.hit.asin;
+      if (quotes.get(asin)?.offer !== null) continue;
+      const title = item.detail?.title || item.hit.title;
+      quotes.set(asin, resolveQuote(asin, title, item.price));
+    }
   }
 
   const peerMedian = median(
@@ -578,9 +788,7 @@ export async function buildOpportunities(
           : 'Stable';
 
     const title = detail?.title || hit.title;
-    const matched = matchWholesale(wholesaleOffers, title);
-    /** Only trust a quote that genuinely matches this listing. */
-    const quote = pickQuote(matched.candidates, price);
+    const quote = quotes.get(hit.asin) ?? resolveQuote(hit.asin, title, price);
     const matchedPlausibly = quote.offer !== null;
     const wholesaleLow = quote.low;
     const wholesaleHigh = quote.high;
@@ -610,7 +818,12 @@ export async function buildOpportunities(
       category: cleanCategory(detail?.bsrCategory, 'Marketplace'),
       image: hit.image,
       amazonUrl: `https://www.amazon.com/dp/${hit.asin}`,
-      supplier: 'Alibaba / 1688',
+      /**
+       * The live quote comes from Made-in-China, because Alibaba and 1688
+       * block public scraping. The label says so rather than claiming a
+       * source that was not actually used.
+       */
+      supplier: matchedPlausibly ? 'Made-in-China' : 'Alibaba / 1688',
       supplierSearchUrl: `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(
         keyword,
       )}`,
@@ -649,6 +862,8 @@ export async function buildOpportunities(
         matchedPlausibly ? quote.offer : null,
         trendBasis,
         detail?.boughtText ?? hit.boughtText,
+        wholesaleLow,
+        wholesaleHigh,
       ),
       sources: {
         amazon: `https://www.amazon.com/dp/${hit.asin}`,
@@ -665,7 +880,7 @@ export async function buildOpportunities(
   appendHistory(snapshots);
 
   return {
-    opportunities,
+    opportunities: opportunities.slice(0, limit),
     keyword,
     totalSearchResults: totalResults,
     wholesaleOfferCount: wholesaleOffers.length,
@@ -699,6 +914,8 @@ function buildNotes(
   offer: WholesaleOffer | null,
   trendBasis: LiveOpportunity['trendBasis'],
   boughtText: string | null,
+  quoteLow: number,
+  quoteHigh: number,
 ): string {
   const bits: string[] = [];
   if (detail?.bsr && detail.bsrCategory) {
@@ -712,8 +929,12 @@ function buildNotes(
         } units bought in the past month.`,
   );
   if (offer) {
+    /**
+     * The quoted range is the one actually used for the ROI, not the raw
+     * listing range, so the note and the maths always agree.
+     */
     bits.push(
-      `Wholesale ${offer.low.toFixed(2)}-${offer.high.toFixed(2)} USD from ${
+      `Wholesale ${quoteLow.toFixed(2)}-${quoteHigh.toFixed(2)} USD from ${
         offer.company || 'a Chinese supplier'
       }${offer.moq ? ` (MOQ ${offer.moq})` : ''}.`,
     );

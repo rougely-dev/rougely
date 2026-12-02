@@ -33,14 +33,14 @@ export function RoiBadge({
   hasQuote?: boolean;
 }) {
   const tone = !hasQuote
-    ? { bg: '#26314a', fg: '#94a3b8', label: 'NO QUOTE' }
+    ? { bg: '#1d3730', fg: '#8aa8a0', label: 'NO QUOTE' }
     : roi >= 100
       ? { bg: '#3a2c0c', fg: '#f5c542', label: 'GOLD' }
       : roi >= 60
         ? { bg: colorsFallback.silverBg, fg: colorsFallback.silverFg, label: 'SILVER' }
         : roi >= 30
           ? { bg: '#3a2213', fg: '#e0a172', label: 'BRONZE' }
-          : { bg: '#26314a', fg: '#94a3b8', label: 'BASIC' };
+          : { bg: '#1d3730', fg: '#8aa8a0', label: 'BASIC' };
   return (
     <View
       style={[
@@ -66,8 +66,8 @@ export function RoiBadge({
 }
 
 const colorsFallback = {
-  silverBg: '#242c3d',
-  silverFg: '#c3ccd8',
+  silverBg: '#1d3730',
+  silverFg: '#c3d6d0',
 };
 
 export function TrendIndicator({
@@ -378,7 +378,7 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   rankText: { fontSize: 12, fontWeight: '900', color: '#0f172a' },
-  image: { width: 84, height: 84, borderRadius: radius.md, backgroundColor: '#e2e8f0' },
+  image: { width: 84, height: 84, borderRadius: radius.md, backgroundColor: '#d7e7e0' },
   imagePlaceholder: { backgroundColor: '#cbd5e1' },
   title: { fontSize: 15, fontWeight: '700', lineHeight: 20 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },

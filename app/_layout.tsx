@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { View, Text, Modal, Pressable, StyleSheet } from 'react-native';
-import { Rocket, X } from 'lucide-react-native';
+import { View, Text, Modal, Pressable, StyleSheet, Image } from 'react-native';
+import { X } from 'lucide-react-native';
 import { useFrameworkReady } from '@/hooks/useFrameworkReady';
 import { AppProvider, useApp } from '@/lib/store';
 import { palette, radius, space } from '@/constants/theme';
@@ -54,15 +54,19 @@ function Shell() {
             <Pressable onPress={close} style={styles.close}>
               <X size={18} color={colors.textMuted} />
             </Pressable>
-            <View style={styles.badge}>
-              <Rocket size={22} color={palette.accent} />
-            </View>
+            <Image
+              source={require('@/assets/images/logo.png')}
+              style={styles.brandMark}
+              resizeMode="contain"
+              accessibilityLabel="Rougely logo"
+            />
             <Text style={[styles.title, { color: colors.text }]}>
               Welcome to Rougely
             </Text>
             <Text style={[styles.body, { color: colors.textMuted }]}>
-              Rougely finds cheap products on Alibaba and 1688 that are
-              climbing on Amazon right now, then ranks them by expected ROI.
+              Rougely finds products climbing on Amazon right now, matches each
+              one to a real wholesale quote from a Chinese supplier, then ranks
+              them by true landed-cost ROI.
             </Text>
             <View style={{ gap: 8 }}>
               <Step
@@ -128,10 +132,12 @@ export default function RootLayout() {
 const styles = StyleSheet.create({
   backdrop: {
     flex: 1,
-    backgroundColor: 'rgba(2,6,23,0.72)',
+    backgroundColor: 'rgba(3,12,10,0.82)',
     alignItems: 'center',
     justifyContent: 'center',
     padding: space.lg,
+    zIndex: 1000,
+    elevation: 1000,
   },
   modal: {
     width: '100%',
@@ -140,16 +146,11 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: space.xl,
     gap: space.md,
+    zIndex: 1001,
+    elevation: 1001,
   },
   close: { position: 'absolute', right: 14, top: 14 },
-  badge: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    backgroundColor: '#ffe4e6',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  brandMark: { width: 88, height: 90, alignSelf: 'center' },
   title: { fontSize: 20, fontWeight: '900' },
   body: { fontSize: 13, lineHeight: 19 },
   num: {

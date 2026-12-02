@@ -1,13 +1,17 @@
 export type ThemeMode = 'light' | 'dark';
 
+/**
+ * Palette taken from the Rougely logo: a near-black slate with a deep
+ * forest-green frame, a teal-green accent and a silver wordmark.
+ */
 export const palette = {
-  accent: '#e11d48',
-  accentSoft: '#ffe4e6',
-  accentDark: '#9f1239',
+  accent: '#25b487',
+  accentSoft: '#dcf5ec',
+  accentDark: '#0d6b4f',
   gold: '#d4a017',
   silver: '#8f9aa6',
   bronze: '#b06c3b',
-  green: '#16a34a',
+  green: '#12a06a',
   red: '#dc2626',
   blue: '#2563eb',
   amber: '#f59e0b',
@@ -25,23 +29,23 @@ export type ThemeColors = {
 };
 
 export const lightColors: ThemeColors = {
-  bg: '#f4f6fa',
+  bg: '#f1f6f4',
   surface: '#ffffff',
-  surfaceAlt: '#eef1f6',
-  text: '#0f172a',
-  textMuted: '#64748b',
-  border: '#e2e8f0',
-  shadow: '#0f172a',
+  surfaceAlt: '#e9f2ee',
+  text: '#0a1613',
+  textMuted: '#5b7a70',
+  border: '#d7e7e0',
+  shadow: '#0a1613',
   isDark: false,
 };
 
 export const darkColors: ThemeColors = {
-  bg: '#0b1020',
-  surface: '#141a2e',
-  surfaceAlt: '#1c2439',
-  text: '#f1f5f9',
-  textMuted: '#94a3b8',
-  border: '#26314a',
+  bg: '#050d0b',
+  surface: '#0d1915',
+  surfaceAlt: '#132320',
+  text: '#e8f3ef',
+  textMuted: '#8aa8a0',
+  border: '#1d3730',
   shadow: '#000000',
   isDark: true,
 };

@@ -8,6 +8,14 @@ export type WholesaleOffer = {
   company: string;
   url: string;
   image: string;
+  /**
+   * True when this quote came from a product-type search rather than the
+   * generic keyword search. Such quotes are already specific to one product
+   * family, so they need less keyword overlap to be trusted.
+   */
+  specific?: boolean;
+  /** The product-type phrase this quote was searched for, when specific. */
+  phrase?: string;
 };
 
 export type WholesaleResult = {
@@ -77,7 +85,7 @@ export async function searchWholesale(
 ): Promise<WholesaleResult> {
   const slug = slugify(keyword);
   const url = `${MIC_BASE}/${slug}.html`;
-  const html = await fetchHtml(url, 20000, 3, SIMPLE_HEADERS);
+  const html = await fetchHtml(url, 12000, 2, SIMPLE_HEADERS);
   const offers = parseMicPage(html);
   const lows = offers.map((o) => o.low);
   const highs = offers.map((o) => o.high);
@@ -89,4 +97,121 @@ export async function searchWholesale(
     source: 'made-in-china',
     sourceLabel: 'Made-in-China',
   };
+}
+
+export type ProductTypePhrase = {
+  phrase: string;
+  /**
+   * True when the phrase was derived from the product's own title (for
+   * example "tv backlight"). False for the generic fallback phrases, which
+   * describe a broad category rather than this exact product type.
+   */
+  specific: boolean;
+};
+
+/**
+ * Derive product-type search phrases from an Amazon title, so a listing like
+ * "Govee TV Backlight 3 Lite" looks up "LED TV Backlight" quotes instead of
+ * the generic "led strip lights" pool. Without this, products outside the
+ * headline keyword never get a quote and end up with no ROI at all.
+ *
+ * Several candidates are returned because a supplier site only has pages for
+ * certain word combinations ("LED Strip" works, "RGBIC Strip" does not).
+ */
+export function productTypePhrases(title: string): ProductTypePhrase[] {
+  const words = title
+    .split(/[^A-Za-z0-9]+/)
+    .filter(Boolean)
+    .filter((w) => w.length > 2);
+  if (!words.length) return [];
+
+  /** Words that describe a product type rather than a brand or feature. */
+  const TYPE_WORDS = new Set([
+    'strip',
+    'light',
+    'lights',
+    'lamp',
+    'backlight',
+    'bulb',
+    'bowl',
+    'mat',
+    'cover',
+    'case',
+    'holder',
+    'stand',
+    'bag',
+    'box',
+    'pack',
+    'set',
+    'kit',
+    'device',
+    'machine',
+    'tool',
+    'container',
+    'organizer',
+    'rack',
+    'camera',
+    'feeder',
+    'cleaner',
+    'vacuum',
+    'tracker',
+    'tape',
+    'rope',
+    'skin',
+    'brush',
+    'tv',
+    'cob',
+    'rgb',
+    'rgbw',
+    'rgbic',
+    'floor',
+    'desk',
+    'lamp',
+    'under',
+    'sink',
+    'pet',
+    'dog',
+    'cat',
+    'baby',
+    'kitchen',
+    'outdoor',
+    'indoor',
+    'waterproof',
+    'silicone',
+    'slow',
+    'rope',
+  ]);
+
+  const lower = words.map((w) => w.toLowerCase());
+  const typeWords: string[] = [];
+  for (const word of lower) {
+    if (!TYPE_WORDS.has(word)) continue;
+    if (typeWords.includes(word)) continue;
+    typeWords.push(word);
+  }
+  if (typeWords.length < 2) return [];
+
+  /** Candidate phrases, most specific first. */
+  const candidates: ProductTypePhrase[] = [];
+  const push = (a: string, b: string, specific = true) => {
+    const phrase = `${a} ${b}`.trim();
+    if (phrase.length > 4 && !candidates.some((c) => c.phrase === phrase)) {
+      candidates.push({ phrase, specific });
+    }
+  };
+
+  /** The two type words closest together in the title read as a phrase. */
+  for (let i = 0; i < typeWords.length - 1; i += 1) {
+    push(typeWords[i], typeWords[i + 1]);
+  }
+  /**
+   * Common fallbacks that supplier pages reliably have. These name a broad
+   * category, not this product type, so their quotes are treated as generic.
+   */
+  push('strip', 'light', false);
+  push('led', 'strip', false);
+  push('strip', 'lights', false);
+  push('led', 'light', false);
+
+  return candidates.slice(0, 4);
 }

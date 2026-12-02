@@ -70,6 +70,8 @@ export type OpportunityResponse = {
   errors: string[];
   fetchedAt: string;
   cachedAt?: string;
+  stale?: boolean;
+  refreshing?: boolean;
   error?: string;
 };
 

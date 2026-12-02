@@ -8,7 +8,7 @@ import {
   Pressable,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Compass, Trash2 } from 'lucide-react-native';
+import { Bookmark, Compass, Trash2 } from 'lucide-react-native';
 import { calculateRoi, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
 import { space, palette } from '@/constants/theme';
@@ -128,6 +128,7 @@ export default function SavedScreen() {
         ListEmptyComponent={
           <EmptyState
             title="Nothing saved yet"
+            icon={<Bookmark size={26} color={palette.accent} />}
             body="Tap Save on any opportunity card to build a shortlist. Saved products stay on this device, so you can pick up where you left off."
             action={
               <Button

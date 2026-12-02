@@ -1,6 +1,6 @@
 import React, { useMemo } from 'react';
 import { View, Text, ScrollView, Image, StyleSheet, Pressable } from 'react-native';
-import { X, Compass } from 'lucide-react-native';
+import { Compass, GitCompare, X } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { calculateRoi, money, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
@@ -26,6 +26,7 @@ export default function CompareScreen() {
       <View style={{ flex: 1, backgroundColor: colors.bg, justifyContent: 'center' }}>
         <EmptyState
           title="Nothing to compare yet"
+            icon={<GitCompare size={26} color={palette.accent} />}
           body="Tap Compare on up to four opportunity cards and they will line up side by side here, so you can pick the winner on ROI, momentum and cost."
           action={
             <Button
@@ -241,5 +242,5 @@ const styles = StyleSheet.create({
     gap: 6,
     alignItems: 'flex-start',
   },
-  headImage: { width: 110, height: 110, borderRadius: radius.md, backgroundColor: '#e2e8f0' },
+  headImage: { width: 110, height: 110, borderRadius: radius.md, backgroundColor: '#d7e7e0' },
 });
