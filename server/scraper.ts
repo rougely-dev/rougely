@@ -101,7 +101,10 @@ async function handle(req: Request): Promise<Response> {
       ...result,
       cachedAt: new Date().toISOString(),
     });
-    cache.set(cacheKey, { at: Date.now(), body });
+    /** A degraded result should not be cached for the full window. */
+    if (!result.errors.length) {
+      cache.set(cacheKey, { at: Date.now(), body });
+    }
     return new Response(body, {
       headers: {
         ...corsHeaders(),

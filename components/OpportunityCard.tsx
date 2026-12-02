@@ -198,7 +198,7 @@ export function OpportunityCard({
             <Text style={[styles.meta, { color: colors.textMuted }]}>
               {product.wholesaleMatched
                 ? `${
-                    product.supplierCompany ?? 'Chinese supplier'
+                    product.supplierCompany || 'Chinese supplier'
                   } · cost ${money(product.wholesaleLow)}–${money(
                     product.wholesaleHigh,
                   )}`

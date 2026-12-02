@@ -342,7 +342,7 @@ export default function ProductDetailScreen() {
                   SUPPLIER
                 </Text>
                 <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
-                  {product.supplierCompany ?? product.supplier}
+                  {product.supplierCompany || 'Chinese supplier'}
                 </Text>
               </View>
               <View style={{ gap: 2 }}>

@@ -39,6 +39,9 @@ const SUGGESTIONS = [
   'dash cam 4k',
 ];
 
+/** The keyword used to populate the dashboard on first load. */
+const DEFAULT_KEYWORD = 'led strip lights';
+
 type Scored = { product: Product; roi: ReturnType<typeof calculateRoi> };
 
 export default function DiscoverScreen() {
@@ -138,6 +141,19 @@ export default function DiscoverScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query.text]);
 
+  /**
+   * Load a live result set straight away so the dashboard is never empty on
+   * arrival. Results are cached server-side, so a repeat visit is instant.
+   */
+  useEffect(() => {
+    if (query.text.trim()) return;
+    if (lastRequested.current) return;
+    setInput(DEFAULT_KEYWORD);
+    setQuery({ text: DEFAULT_KEYWORD, source: 'keyword' });
+    runSearch(DEFAULT_KEYWORD, 'keyword');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const visible = useMemo(() => {
     const filtered = scored.filter(({ product, roi }) => {
       if (roi.roiPct < filters.minRoi) return false;
@@ -152,7 +168,13 @@ export default function DiscoverScreen() {
     const sorted = [...filtered];
     switch (sort) {
       case 'roi':
-        sorted.sort((a, b) => b.roi.roiPct - a.roi.roiPct);
+        /** Highest ROI first, with products that have no supplier quote last. */
+        sorted.sort((a, b) => {
+          const aQuote = a.product.wholesaleMatched ? 1 : 0;
+          const bQuote = b.product.wholesaleMatched ? 1 : 0;
+          if (aQuote !== bQuote) return bQuote - aQuote;
+          return b.roi.roiPct - a.roi.roiPct;
+        });
         break;
       case 'volume':
         sorted.sort((a, b) => b.product.monthlySales - a.product.monthlySales);
@@ -530,8 +552,10 @@ export default function DiscoverScreen() {
                     wholesaleCount
                       ? ` and ${wholesaleCount} wholesale quotes`
                       : ''
-                  }.`
-                : 'Live Amazon results with matched wholesale quotes.'
+                  }. Ranked by ${SORT_LABELS[sort].toLowerCase()}.`
+                : 'Live Amazon results with matched wholesale quotes, ranked by '
+                    + SORT_LABELS[sort].toLowerCase() +
+                    '.'
             }
             right={
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>

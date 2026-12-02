@@ -130,6 +130,48 @@ const STOP_WORDS = new Set([
   'inch',
 ]);
 
+/**
+ * Product words that appear in almost every listing of a category. They still
+ * count towards a match, but with less weight than a specific term like
+ * "backlight" or "feeder".
+ */
+const GENERIC_TOKENS = new Set([
+  'strip',
+  'lights',
+  'light',
+  'lamp',
+  'bulb',
+  'bowl',
+  'mat',
+  'cover',
+  'case',
+  'holder',
+  'stand',
+  'bag',
+  'box',
+  'pack',
+  'set',
+  'kit',
+  'device',
+  'machine',
+  'tool',
+  'container',
+  'organizer',
+  'rack',
+  'holder',
+  'camera',
+  'feeder',
+  'cleaner',
+  'vacuum',
+  'tracker',
+  'camera',
+  'tape',
+  'rope',
+  'skin',
+  'brush',
+  'rack',
+]);
+
 function tokens(title: string): string[] {
   return title
     .toLowerCase()
@@ -137,55 +179,89 @@ function tokens(title: string): string[] {
     .filter((t) => t.length > 3 && !STOP_WORDS.has(t));
 }
 
-/** Match an Amazon listing to the closest live wholesale quote by keyword overlap. */
+/**
+ * Match an Amazon listing to the closest live wholesale quote by keyword
+ * overlap. Every candidate is returned, ranked, so a plausible quote can be
+ * chosen further down the list instead of being blocked by a cheaper but
+ * clearly different product that happened to score highest.
+ */
 export function matchWholesale(
   offers: WholesaleOffer[],
   title: string,
-): {
-  low: number;
-  high: number;
-  offer: WholesaleOffer | null;
-  score: number;
-} {
-  if (!offers.length) return { low: 0, high: 0, offer: null, score: 0 };
-  const productTokens = tokens(title);
-  let best: { offer: WholesaleOffer; score: number } | null = null;
-  for (const offer of offers) {
-    const hay = offer.title.toLowerCase();
-    let score = 0;
-    for (const token of productTokens) if (hay.includes(token)) score += 1;
-    if (!best || score > best.score) best = { offer, score };
+): { offer: WholesaleOffer | null; score: number; low: number; high: number; candidates: { offer: WholesaleOffer; score: number }[] } {
+  if (!offers.length) {
+    return { low: 0, high: 0, offer: null, score: 0, candidates: [] };
   }
+  const productTokens = tokens(title);
+  const scored = offers
+    .map((offer) => {
+      const hay = offer.title.toLowerCase();
+      let score = 0;
+      for (const token of productTokens) {
+        if (!hay.includes(token)) continue;
+        /** Generic product words carry less signal than specific ones. */
+        score += GENERIC_TOKENS.has(token) ? 0.5 : 1;
+      }
+      return { offer, score };
+    })
+    .sort((a, b) => b.score - a.score || a.offer.low - b.offer.low);
+
+  const best = scored[0];
   if (!best || best.score === 0) {
     const cheapest = [...offers].sort((a, b) => a.low - b.low)[0];
-    return { low: cheapest.low, high: cheapest.high, offer: cheapest, score: 0 };
+    return {
+      low: cheapest.low,
+      high: cheapest.high,
+      offer: cheapest,
+      score: 0,
+      candidates: scored,
+    };
+  }
+  return {
+    low: best.offer.low,
+    high: best.offer.high,
+    offer: best.offer,
+    score: best.score,
+    candidates: scored,
+  };
+}
+
+/**
+ * Pick the highest-scoring wholesale quote that is also price-plausible for
+ * the Amazon listing. Falls back to the best-scoring quote when the price
+ * band cannot be judged.
+ */
+export function pickQuote(
+  candidates: { offer: WholesaleOffer; score: number }[],
+  amazonPrice: number,
+): { offer: WholesaleOffer | null; score: number; low: number; high: number } {
+  if (!candidates.length) return { offer: null, score: 0, low: 0, high: 0 };
+  const plausible = candidates.filter(
+    (c) => isPlausibleQuote(c.score, c.offer.low, amazonPrice),
+  );
+  if (!plausible.length) {
+    return { offer: null, score: 0, low: 0, high: 0 };
   }
   /**
    * Use the closest-matching supplier quote. When several quotes tie on
    * keyword overlap, the median of that tie group is used so the range stays
    * representative instead of spanning every listed offer.
    */
-  const tied = offers.filter((offer) => {
-    const hay = offer.title.toLowerCase();
-    return productTokens.filter((t) => hay.includes(t)).length >= best.score;
-  });
-  const usePool = tied.length ? tied : [best.offer];
-  const lows = usePool.map((o) => o.low).sort((a, b) => a - b);
-  const highs = usePool.map((o) => o.high).sort((a, b) => a - b);
+  const bestScore = plausible[0].score;
+  const tied = plausible.filter((c) => c.score >= bestScore);
+  const usePool = tied.length ? tied : [plausible[0]];
+  const lows = usePool.map((o) => o.offer.low).sort((a, b) => a - b);
+  const highs = usePool.map((o) => o.offer.high).sort((a, b) => a - b);
   const mid = Math.floor(usePool.length / 2);
   const low =
-    usePool.length % 2
-      ? lows[mid]
-      : (lows[mid - 1] + lows[mid]) / 2;
+    usePool.length % 2 ? lows[mid] : (lows[mid - 1] + lows[mid]) / 2;
   const high =
-    usePool.length % 2
-      ? highs[mid]
-      : (highs[mid - 1] + highs[mid]) / 2;
+    usePool.length % 2 ? highs[mid] : (highs[mid - 1] + highs[mid]) / 2;
   return {
+    offer: plausible[0].offer,
+    score: bestScore,
     low: Math.round(low * 100) / 100,
     high: Math.round(high * 100) / 100,
-    offer: best.offer,
-    score: best.score,
   };
 }
 
@@ -200,12 +276,13 @@ export function isPlausibleQuote(
   quoteLow: number,
   amazonPrice: number,
 ): boolean {
-  if (score < 2) return false;
+  /** Needs at least one specific keyword, not just generic category words. */
+  if (score < 1.5) return false;
   if (quoteLow <= 0) return false;
   if (amazonPrice <= 0) return false;
   const ratio = quoteLow / amazonPrice;
-  /** Wholesale should sit well below retail; above 60% it is a mismatch. */
-  if (ratio > 0.6) return false;
+  /** Wholesale should sit well below retail; above 50% it is a mismatch. */
+  if (ratio > 0.5) return false;
   /**
    * A quote under 5% of retail is almost always a different, cheaper product
    * that merely shares generic words ("LED", "strip"). Rejecting it keeps the
@@ -379,7 +456,31 @@ export async function buildOpportunities(
       errors.push(
         `Amazon search failed: ${e instanceof Error ? e.message : 'error'}. Falling back to Best Sellers.`,
       );
-      hits = (await fetchBestsellerFallback()).filter((h) => !h.sponsored);
+      const fallback = (await fetchBestsellerFallback()).filter(
+        (h) => !h.sponsored,
+      );
+      /**
+       * Best Sellers is a general list, so it has to be filtered down to
+       * listings that actually match the keyword. Otherwise a search for
+       * "led strip lights" would return pillowcases.
+       */
+      const keywordTokens = tokens(keyword);
+      const relevant = fallback.filter((h) => {
+        const hay = h.title.toLowerCase();
+        const hits = keywordTokens.filter((t) => hay.includes(t)).length;
+        return hits >= Math.min(2, keywordTokens.length);
+      });
+      if (relevant.length) {
+        hits = relevant;
+        errors.push(
+          'Amazon search was unavailable, so these Best Sellers listings matching your keyword are shown instead.',
+        );
+      } else {
+        hits = [];
+        errors.push(
+          'Amazon search is temporarily unavailable and no matching Best Sellers listing was found. Please try again in a moment.',
+        );
+      }
     }
   }
 
@@ -476,18 +577,15 @@ export async function buildOpportunities(
           ? 'Falling'
           : 'Stable';
 
-    const matched = matchWholesale(wholesaleOffers, detail?.title || hit.title);
     const title = detail?.title || hit.title;
-    const matchedPlausibly = isPlausibleQuote(
-      matched.score,
-      matched.low,
-      price,
-    );
+    const matched = matchWholesale(wholesaleOffers, title);
     /** Only trust a quote that genuinely matches this listing. */
-    const wholesaleLow = matchedPlausibly ? matched.low : 0;
-    const wholesaleHigh = matchedPlausibly ? matched.high : 0;
+    const quote = pickQuote(matched.candidates, price);
+    const matchedPlausibly = quote.offer !== null;
+    const wholesaleLow = quote.low;
+    const wholesaleHigh = quote.high;
     const wholesaleSource = matchedPlausibly
-      ? (matched.offer?.url ??
+      ? (quote.offer?.url ??
         `https://www.made-in-china.com/products-search/hot-china-products/${slugify(
           keyword,
         )}.html`)
@@ -516,9 +614,9 @@ export async function buildOpportunities(
       supplierSearchUrl: `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(
         keyword,
       )}`,
-      supplierOfferUrl: matchedPlausibly ? (matched.offer?.url ?? null) : null,
-      supplierCompany: matchedPlausibly ? (matched.offer?.company ?? null) : null,
-      supplierMoq: matchedPlausibly ? (matched.offer?.moq ?? null) : null,
+      supplierOfferUrl: matchedPlausibly ? (quote.offer?.url ?? null) : null,
+      supplierCompany: matchedPlausibly ? (quote.offer?.company ?? null) : null,
+      supplierMoq: matchedPlausibly ? (quote.offer?.moq ?? null) : null,
       amazonPrice: price,
       wholesaleLow,
       wholesaleHigh,
@@ -548,7 +646,7 @@ export async function buildOpportunities(
         units,
         estimated,
         wholesaleOffers.length,
-        matchedPlausibly ? matched.offer : null,
+        matchedPlausibly ? quote.offer : null,
         trendBasis,
         detail?.boughtText ?? hit.boughtText,
       ),
