@@ -2,7 +2,6 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   View,
   Text,
-  TextInput,
   StyleSheet,
   ScrollView,
   FlatList,
@@ -12,25 +11,23 @@ import {
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
 import {
-  Search,
   Upload,
   SlidersHorizontal,
   X,
-  Sparkles,
   Minus,
   Plus,
   RefreshCw,
   Radio,
 } from 'lucide-react-native';
 import { CATEGORIES, Product } from '@/data/products';
-import { calculateRoi, SortKey, SORT_LABELS } from '@/lib/roi';
+import { calculateRoi, SortKey, SORT_LABELS, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
 import type { Query } from '@/lib/store';
 import { fetchOpportunities, fetchBoard } from '@/lib/api';
 import { radius, space, palette } from '@/constants/theme';
 import { OpportunityCard } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
-import { Logo } from '@/components/Logo';
+import { Hero } from '@/components/Hero';
 
 const SUGGESTIONS = [
   'led strip lights',
@@ -93,8 +90,11 @@ export default function DiscoverScreen() {
     if (throttled) {
       return `Amazon is rate-limiting some requests right now. The ${scored.length} opportunities below still use real live data, and the list refreshes automatically.`;
     }
+    if (isBoard) {
+      return `Some of the tracked niches could not be refreshed on this pass. The ${scored.length} picks below still use real live data, and the board refreshes again shortly.`;
+    }
     return `${warnings.length} live field${warnings.length === 1 ? '' : 's'} could not be refreshed. The opportunities below still use real data.`;
-  }, [warnings, scored.length]);
+  }, [warnings, scored.length, isBoard]);
 
   const runSearch = useCallback(
     async (text: string, source: string) => {
@@ -298,6 +298,39 @@ export default function DiscoverScreen() {
     return isBoard ? sorted.slice(0, BOARD_LIMIT) : sorted;
   }, [scored, filters, sort, isBoard]);
 
+  /**
+   * Live numbers for the hero.
+   *
+   * Every value here comes from the real data that is already on screen, so
+   * the hero never claims anything the list cannot back up.
+   */
+  const heroStats = useMemo(() => {
+    const quoted = scored.filter((s) => s.product.wholesaleMatched);
+    const best = quoted.length
+      ? Math.max(...quoted.map((s) => s.roi.roiPct))
+      : 0;
+    const units = scored.reduce((sum, s) => sum + s.product.monthlySales, 0);
+    return [
+      {
+        label: isBoard ? 'HOT ITEMS' : 'OPPORTUNITIES',
+        value: String(visible.length),
+      },
+      {
+        label: 'WITH A QUOTE',
+        value: `${quoted.length}/${scored.length}`,
+        tone: palette.accent,
+      },
+      {
+        label: 'BEST ROI',
+        value: quoted.length ? `${Math.round(best)}%` : 'n/a',
+        tone: palette.gold,
+      },      {
+        label: 'UNITS / MONTH',
+        value: compactNumber(units),
+      },
+    ];
+  }, [scored, visible.length, isBoard]);
+
   const detectSource = (text: string): Query['source'] => {
     const t = text.trim();
     if (/^B0[A-Z0-9]{8}$/i.test(t)) return 'asin';
@@ -353,158 +386,81 @@ export default function DiscoverScreen() {
 
   const renderHeader = (
     <View style={{ gap: space.lg }}>
-      <Card style={{ gap: space.md }}>
-        <View
-          style={[
-            styles.brandRow,
-            { borderColor: colors.border, backgroundColor: colors.surfaceAlt },
-          ]}
-        >
-          <Logo style={styles.brandMark} accessibilityLabel="Rougely logo" />
-          <View style={{ flex: 1, gap: 4 }}>
-            <Text style={[styles.brandName, { color: colors.text }]}>
-              Rougely
-            </Text>
-            <Text style={[styles.brandTag, { color: colors.textMuted }]}>
-              Live Amazon demand matched to real wholesale quotes, ranked by
-              true landed-cost ROI.
-            </Text>
-          </View>
-        </View>
-
-        <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
-          <Sparkles size={18} color={palette.accent} />
-          <Text style={[styles.heroTitle, { color: colors.text }]}>
-            {isBoard
-              ? `Today's top ${BOARD_LIMIT} hot items`
-              : 'Find high-ROI products gaining sales momentum'}
-          </Text>
-        </View>
-        <Text style={[styles.heroBody, { color: colors.textMuted }]}>
-          {isBoard
+      <Hero
+        title={
+          isBoard
+            ? 'Roguely Picks'
+            : 'Find high-ROI products gaining sales momentum'
+        }
+        body={
+          isBoard
             ? 'Live Amazon demand signals from every tracked niche, matched against real Chinese wholesale quotes and ranked by true landed-cost ROI. The same list for everyone, refreshed throughout the day.'
-            : 'Live Amazon demand signals matched against real Chinese wholesale quotes. Every score recalculates instantly when you tweak your cost assumptions.'}
-        </Text>
+            : 'Live Amazon demand signals matched against real Chinese wholesale quotes. Every score recalculates instantly when you tweak your cost assumptions.'
+        }
+        input={input}
+        onInputChange={setInput}
+        onSubmit={() => handleSearch(input, detectSource(input))}
+        suggestions={SUGGESTIONS}
+        onSuggestion={(s) => handleSearch(s, 'keyword')}
+        badge={isBoard ? 'LIVE BOARD' : undefined}
+        stats={heroStats}
+      />
 
-        <View style={{ gap: space.sm }}>
-          <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
-            SEARCH KEYWORD, CATEGORY, OR PASTE AN ASIN / AMAZON URL
-          </Text>
-          <View
-            style={[
-              styles.searchRow,
-              { backgroundColor: colors.surfaceAlt, borderColor: colors.border },
-            ]}
-          >
-            <Search size={16} color={colors.textMuted} />
-            <TextInput
-              value={input}
-              onChangeText={setInput}
-              onSubmitEditing={() =>
-                handleSearch(input, detectSource(input))
-              }
-              placeholder="led strip lights  ·  B0CT7V8X2K  ·  amazon.com/dp/..."
-              placeholderTextColor={colors.textMuted}
-              style={[styles.input, { color: colors.text }]}
-              autoCorrect={false}
-              returnKeyType="search"
-            />
-            {input ? (
-              <Pressable onPress={() => handleSearch('', 'none')}>
-                <X size={16} color={colors.textMuted} />
-              </Pressable>
-            ) : null}
-          </View>
-
-          {!query.text && !input ? (
-            <View style={{ gap: 6 }}>
-              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
-                TRY A LIVE SEARCH
-              </Text>
-              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-                {SUGGESTIONS.map((s) => (
-                  <Pressable
-                    key={s}
-                    onPress={() => handleSearch(s, 'keyword')}
-                    style={[
-                      styles.chip,
-                      { backgroundColor: colors.surfaceAlt },
-                    ]}
-                  >
-                    <Text
-                      style={{
-                        fontSize: 12,
-                        fontWeight: '700',
-                        color: colors.textMuted,
-                      }}
-                    >
-                      {s}
-                    </Text>
-                  </Pressable>
-                ))}
-              </View>
-            </View>
-          ) : null}
-        </View>
-
-        <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+      <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+        <Button
+          label="Upload product list (CSV)"
+          variant="outline"
+          icon={<Upload size={14} color={colors.text} />}
+          onPress={importCsv}
+        />
+        <Button
+          label="Show filters"
+          variant="outline"
+          icon={<SlidersHorizontal size={14} color={colors.text} />}
+          onPress={() => setShowFilters((s) => !s)}
+        />
+        <Button label="Reset filters" variant="ghost" onPress={resetFilters} />
+        {isBoard ? (
           <Button
-            label="Upload product list (CSV)"
+            label="Refresh board"
             variant="outline"
-            icon={<Upload size={14} color={colors.text} />}
-            onPress={importCsv}
+            icon={<RefreshCw size={14} color={colors.text} />}
+            onPress={() => {
+              lastRequested.current = '';
+              void loadBoard();
+            }}
           />
-          <Button
-            label="Show filters"
-            variant="outline"
-            icon={<SlidersHorizontal size={14} color={colors.text} />}
-            onPress={() => setShowFilters((s) => !s)}
-          />
-          <Button label="Reset filters" variant="ghost" onPress={resetFilters} />
-          {isBoard ? (
-            <Button
-              label="Refresh board"
-              variant="outline"
-              icon={<RefreshCw size={14} color={colors.text} />}
-              onPress={() => {
-                lastRequested.current = '';
-                void loadBoard();
-              }}
-            />
-          ) : null}
-          {query.text ? (
-            <Button
-              label="Refresh"
-              variant="outline"
-              icon={<RefreshCw size={14} color={colors.text} />}
-              onPress={() => {
-                lastRequested.current = '';
-                runSearch(query.text, query.source);
-              }}
-            />
-          ) : null}
-          {!isBoard ? (
-            <Button
-              label="Back to today's board"
-              variant="ghost"
-              onPress={() => {
-                setInput('');
-                setQuery({ text: '', source: 'none' });
-                lastRequested.current = '';
-                void loadBoard();
-              }}
-            />
-          ) : null}
-        </View>
-
-        {importNote ? (
-          <Text
-            style={{ color: palette.green, fontSize: 12, fontWeight: '600' }}
-          >
-            {importNote}
-          </Text>
         ) : null}
-      </Card>
+        {query.text ? (
+          <Button
+            label="Refresh"
+            variant="outline"
+            icon={<RefreshCw size={14} color={colors.text} />}
+            onPress={() => {
+              lastRequested.current = '';
+              runSearch(query.text, query.source);
+            }}
+          />
+        ) : null}
+        {!isBoard ? (
+          <Button
+            label="Back to Roguely Picks"
+            variant="ghost"
+            onPress={() => {
+              setInput('');
+              setQuery({ text: '', source: 'none' });
+              lastRequested.current = '';
+              void loadBoard();
+            }}
+          />
+        ) : null}
+      </View>
+
+      {importNote ? (
+        <Text style={{ color: palette.green, fontSize: 12, fontWeight: '600' }}>
+          {importNote}
+        </Text>
+      ) : null}
 
       {showFilters ? (
         <Card style={{ gap: space.md }}>
@@ -721,7 +677,7 @@ export default function DiscoverScreen() {
           <SectionTitle
             title={
               isBoard
-                ? `Today's top ${visible.length} hot items`
+                ? `Roguely Picks · ${visible.length} hot items`
                 : `${visible.length} opportunit${
                     visible.length === 1 ? 'y' : 'ies'
                   } ranked`
@@ -953,29 +909,7 @@ function Stepper({
 }
 
 const styles = StyleSheet.create({
-  heroTitle: { fontSize: 19, fontWeight: '800', flex: 1 },
-  heroBody: { fontSize: 13, lineHeight: 19 },
-  brandRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 12,
-    padding: 12,
-    borderRadius: radius.md,
-    borderWidth: 1,
-  },
-  brandMark: { width: 52, height: 52 },
-  brandName: { fontSize: 20, fontWeight: '900', letterSpacing: 0.5 },
-  brandTag: { fontSize: 12, lineHeight: 17 },
   inputLabel: { fontSize: 11, fontWeight: '700', letterSpacing: 0.4 },
-  searchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    borderWidth: 1,
-    borderRadius: radius.md,
-    paddingHorizontal: space.md,
-  },
-  input: { flex: 1, height: 42, fontSize: 14 },
   chip: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: radius.pill },
   checkbox: {
     width: 18,

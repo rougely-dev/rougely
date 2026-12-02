@@ -18,9 +18,9 @@ is not limited to a single niche.
   30 minute freshness window and a background rebuild.
 - `GET /api/board` serves it. `GET /api/opportunities` keeps serving
   per-keyword searches and its limit cap was raised from 20 to 30.
-- The client (`app/(tabs)/index.tsx`) loads the board on arrival, shows
-  "Today's top 30 hot items", and keeps per-keyword searching. There is a
-  "Back to today's board" button to return to the board.
+- The client (`app/(tabs)/index.tsx`) loads the board on arrival, shows it
+  under the name **Roguely Picks**, and keeps per-keyword searching. There is
+  a "Back to Roguely Picks" button to return to the board.
 
 Verified locally: 62 listings on the board, top 30 cut by ROI, ROI strictly
 descending (237% down to 28%), 2 products with no genuine quote and no ROI

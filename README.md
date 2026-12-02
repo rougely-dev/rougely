@@ -34,9 +34,9 @@ invented or back-filled.
 
 ## Features
 
-- **Today's top 30 hot items** on the landing page: a single canonical board
-  built from five seed niches, ranked by true landed-cost ROI, the same for
-  every visitor
+- **Roguely Picks** on the landing page: a single canonical board of today's
+  30 best-ROI opportunities, built from five seed niches and ranked by true
+  landed-cost ROI, the same for every visitor
 - Live keyword search across any Amazon category, or paste an ASIN / Amazon URL
 - Upload a CSV of ASINs to analyse a product list
 - Sort by highest ROI, highest sales volume, lowest competition, best growth
@@ -50,8 +50,7 @@ invented or back-filled.
 ## Try it
 
 Open [rougely.onrender.com](https://rougely.onrender.com). The landing page
-shows today's top 30 hot items straight away, and you can search any keyword
-yourself.
+shows Roguely Picks straight away, and you can search any keyword yourself.
 
 ## How it is built
 

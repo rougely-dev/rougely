@@ -24,6 +24,12 @@ export const BOARD_KEYWORDS = [
 /** How many listings are pulled for each seed keyword. */
 const PER_KEYWORD = 12;
 
+/**
+ * The board holds more than the thirty the landing page shows, so there is
+ * room to keep building the list even when one keyword returns duplicates.
+ */
+const MAX_BOARD_SIZE = 90;
+
 /** How long a board snapshot stays fresh before it is rebuilt. */
 const TTL_MS = 30 * 60 * 1000;
 
@@ -81,7 +87,7 @@ function merge(
   const byId = new Map<string, BoardOpportunity>();
   for (const item of existing) byId.set(item.id, item);
   for (const item of incoming) byId.set(item.id, item);
-  return [...byId.values()];
+  return [...byId.values()].slice(0, MAX_BOARD_SIZE);
 }
 
 function emptySnapshot(): BoardSnapshot {
@@ -102,42 +108,46 @@ function emptySnapshot(): BoardSnapshot {
  * Each keyword is scraped in turn rather than all at once, because Amazon
  * throttles bursts of requests. The board is republished after every keyword
  * so visitors never wait for the whole thing.
+ *
+ * A rebuild starts from an empty list, so listings that dropped out of the
+ * live results disappear instead of piling up across refreshes.
  */
 async function build() {
   if (building) return;
   building = true;
+  /** The fresh listings from this rebuild. */
+  let collected: BoardOpportunity[] = [];
+  const keywords: string[] = [];
+  let totalResults = 0;
+  let offerCount = 0;
+  const errors: string[] = [];
   try {
     for (const keyword of BOARD_KEYWORDS) {
       try {
         const result = await buildOpportunities(keyword, { limit: PER_KEYWORD });
-        const previous = snapshot ?? emptySnapshot();
-        snapshot = {
-          opportunities: merge(previous.opportunities, result.opportunities),
-          keywords: [...new Set([...previous.keywords, keyword])],
-          totalSearchResults:
-            (previous.totalSearchResults ?? 0) +
-            (result.totalSearchResults ?? 0),
-          wholesaleOfferCount:
-            previous.wholesaleOfferCount + result.wholesaleOfferCount,
-          errors: [...previous.errors, ...result.errors].slice(-8),
-          fetchedAt: new Date().toISOString(),
-          partial: true,
-        };
-        writeDisk(snapshot);
+        collected = merge(collected, result.opportunities);
+        keywords.push(keyword);
+        totalResults += result.totalSearchResults ?? 0;
+        offerCount += result.wholesaleOfferCount;
+        errors.push(...result.errors);
       } catch (error) {
-        const previous = snapshot ?? emptySnapshot();
-        snapshot = {
-          ...previous,
-          errors: [
-            ...previous.errors,
-            `${keyword} could not be refreshed: ${
-              error instanceof Error ? error.message : 'unknown error'
-            }`,
-          ].slice(-8),
-          fetchedAt: new Date().toISOString(),
-          partial: true,
-        };
+        errors.push(
+          `${keyword} could not be refreshed: ${
+            error instanceof Error ? error.message : 'unknown error'
+          }`,
+        );
       }
+
+      snapshot = {
+        opportunities: collected,
+        keywords: [...keywords],
+        totalSearchResults: totalResults,
+        wholesaleOfferCount: offerCount,
+        errors: errors.slice(-8),
+        fetchedAt: new Date().toISOString(),
+        partial: true,
+      };
+      writeDisk(snapshot);
     }
 
     if (snapshot) {

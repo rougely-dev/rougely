@@ -32,15 +32,36 @@ export function RoiBadge({
   size?: 'sm' | 'md';
   hasQuote?: boolean;
 }) {
+  const { colors } = useApp();
   const tone = !hasQuote
-    ? { bg: '#1d3730', fg: '#8aa8a0', label: 'NO QUOTE' }
+    ? {
+        bg: colors.isDark ? '#1d3730' : '#e2ece8',
+        fg: colors.isDark ? '#8aa8a0' : '#4c6b62',
+        label: 'NO QUOTE',
+      }
     : roi >= 100
-      ? { bg: '#3a2c0c', fg: '#f5c542', label: 'GOLD' }
+      ? {
+          bg: colors.isDark ? '#3a2c0c' : '#fdf3d3',
+          fg: colors.isDark ? '#f5c542' : '#8a6708',
+          label: 'GOLD',
+        }
       : roi >= 60
-        ? { bg: colorsFallback.silverBg, fg: colorsFallback.silverFg, label: 'SILVER' }
+        ? {
+            bg: colors.isDark ? '#1d3730' : '#e4edf2',
+            fg: colors.isDark ? '#c3d6d0' : '#3f5b6d',
+            label: 'SILVER',
+          }
         : roi >= 30
-          ? { bg: '#3a2213', fg: '#e0a172', label: 'BRONZE' }
-          : { bg: '#1d3730', fg: '#8aa8a0', label: 'BASIC' };
+          ? {
+              bg: colors.isDark ? '#3a2213' : '#f8ece1',
+              fg: colors.isDark ? '#e0a172' : '#9a5b2c',
+              label: 'BRONZE',
+            }
+          : {
+              bg: colors.isDark ? '#1d3730' : '#e2ece8',
+              fg: colors.isDark ? '#8aa8a0' : '#4c6b62',
+              label: 'BASIC',
+            };
   return (
     <View
       style={[
@@ -64,11 +85,6 @@ export function RoiBadge({
     </View>
   );
 }
-
-const colorsFallback = {
-  silverBg: '#1d3730',
-  silverFg: '#c3d6d0',
-};
 
 export function TrendIndicator({
   growth,
@@ -194,12 +210,20 @@ export function OpportunityCard({
             ))}
           </View>
 
-          <View style={styles.metaRow}>
-            <Text style={[styles.meta, { color: colors.textMuted }]}>
+          {/**
+           * The supplier line is the second most useful fact on the card
+           * after the ROI, so it gets its own label instead of running on
+           * as another muted line of text.
+           */}
+          <View style={{ gap: 3 }}>
+            <Text style={[styles.supplierLabel, { color: colors.textMuted }]}>
+              SUPPLIER QUOTE
+            </Text>
+            <Text style={[styles.supplierText, { color: colors.text }]}>
               {product.wholesaleMatched
                 ? `${
                     product.supplierCompany || 'Chinese supplier'
-                  } · cost ${money(product.wholesaleLow)}–${money(
+                  } · ${money(product.wholesaleLow)}–${money(
                     product.wholesaleHigh,
                   )}`
                 : 'No matching supplier quote yet — open the listing to source it'}
@@ -213,7 +237,7 @@ export function OpportunityCard({
           styles.metrics,
           isWide
             ? {
-                width: 230,
+                width: 262,
                 borderLeftWidth: 1,
                 borderLeftColor: colors.border,
                 paddingLeft: space.lg,
@@ -378,11 +402,13 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   rankText: { fontSize: 12, fontWeight: '900', color: '#0f172a' },
-  image: { width: 84, height: 84, borderRadius: radius.md, backgroundColor: '#d7e7e0' },
+  image: { width: 92, height: 92, borderRadius: radius.md, backgroundColor: '#d7e7e0' },
   imagePlaceholder: { backgroundColor: '#cbd5e1' },
-  title: { fontSize: 15, fontWeight: '700', lineHeight: 20 },
+  title: { fontSize: 16, fontWeight: '800', lineHeight: 22 },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
   meta: { fontSize: 12, flexShrink: 1 },
+  supplierLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
+  supplierText: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   metrics: { gap: space.md },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
