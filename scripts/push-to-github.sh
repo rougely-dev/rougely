@@ -1,27 +1,39 @@
 #!/usr/bin/env bash
-# Push Rougely to a GitHub repository using a Personal Access Token.
-# Usage: ./scripts/push-to-github.sh <repo-url> <username> <token>
-# Example: ./scripts/push-to-github.sh https://github.com/you/rougely you ghp_xxx
+# Push Rougely to the GitHub repository.
+#
+# Uses the deploy SSH key configured in this sandbox, so no token is needed and
+# nothing secret ends up in the remote URL or the shell history.
+#
+# Usage: ./scripts/push-to-github.sh [repo-url]
 
 set -euo pipefail
 
-REPO_URL="${1:?repo url required}"
-USERNAME="${2:?username required}"
-TOKEN="${3:?token required}"
+REPO_URL="${1:-git@github.com:rougely-dev/rougely.git}"
+KEY="$HOME/.ssh/id_ed25519_rougely"
+KNOWN_HOSTS="$HOME/.ssh/known_hosts_rougely"
 
 if [[ "$REPO_URL" != *github.com* ]]; then
   echo "error: repo url must be a github.com url" >&2
   exit 1
 fi
 
+if [[ ! -f "$KEY" ]]; then
+  echo "error: deploy key $KEY is missing" >&2
+  exit 1
+fi
+
 cd "$(dirname "$0")/.."
 
-echo "==> setting remote"
+echo "==> configuring the remote"
 if git remote get-url origin >/dev/null 2>&1; then
   git remote set-url origin "$REPO_URL"
 else
   git remote add origin "$REPO_URL"
 fi
+
+# The key path is stored in the repository config rather than passed on the
+# command line, so it is not visible in the process list.
+git config core.sshCommand "ssh -i $KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=$KNOWN_HOSTS"
 
 echo "==> committing any pending changes"
 git add -A
@@ -30,7 +42,7 @@ if ! git diff --cached --quiet; then
 fi
 
 echo "==> pushing to main"
-git push -u origin HEAD:refs/heads/main
+git push origin HEAD:refs/heads/main
 
 echo
-echo "done. next: connect the repo on render.com"
+echo "done. Render auto-deploys the new commit."
