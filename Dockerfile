@@ -23,4 +23,4 @@ COPY --from=build /app/node_modules ./node_modules
 RUN mkdir -p /app/.data/scrape-cache
 
 EXPOSE 8080
-CMD ["node", "server-dist/standalone.js"]
+CMD ["bun", "run", "server-dist/standalone.js"]

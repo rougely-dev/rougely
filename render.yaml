@@ -10,7 +10,7 @@ services:
     name: rougely
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build
+    buildCommand: npm ci --legacy-peer-deps && npm run build
     startCommand: npm run start
     healthCheckPath: /health
     envVars:
