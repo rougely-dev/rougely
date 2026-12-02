@@ -17,7 +17,7 @@ import {
 } from '@/lib/roi';
 import { ThemeMode, ThemeColors, lightColors, darkColors } from '@/constants/theme';
 
-const STORAGE_KEY = 'rougescout.state.v1';
+const STORAGE_KEY = 'rougely.state.v1';
 
 export type Query = {
   text: string;

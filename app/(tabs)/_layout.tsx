@@ -31,7 +31,7 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Scout',
-          headerTitle: 'RougeScout · Scout',
+          headerTitle: 'Rougely · Scout',
           tabBarIcon: ({ color, size }) => <Compass color={color} size={size} />,
         }}
       />

@@ -58,10 +58,10 @@ function Shell() {
               <Rocket size={22} color={palette.accent} />
             </View>
             <Text style={[styles.title, { color: colors.text }]}>
-              Welcome to RougeScout
+              Welcome to Rougely
             </Text>
             <Text style={[styles.body, { color: colors.textMuted }]}>
-              RougeScout finds cheap products on Alibaba and 1688 that are
+              Rougely finds cheap products on Alibaba and 1688 that are
               climbing on Amazon right now, then ranks them by expected ROI.
             </Text>
             <View style={{ gap: 8 }}>

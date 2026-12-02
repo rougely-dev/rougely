@@ -1,11 +1,11 @@
 {
   "expo": {
-    "name": "RougeScout",
-    "slug": "rougescout",
+    "name": "Rougely",
+    "slug": "rougely",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
-    "scheme": "rougescout",
+    "scheme": "rougely",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
     "ios": {
@@ -15,8 +15,8 @@
       "bundler": "metro",
       "output": "single",
       "favicon": "./assets/images/favicon.png",
-      "name": "RougeScout",
-      "shortName": "RougeScout",
+      "name": "Rougely",
+      "shortName": "Rougely",
       "themeColor": "#e11d48",
       "backgroundColor": "#0b1020"
     },

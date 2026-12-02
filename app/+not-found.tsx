@@ -17,7 +17,7 @@ export default function NotFoundScreen() {
           incomplete.
         </Text>
         <Link href="/" style={styles.link}>
-          <Text style={styles.linkText}>Back to RougeScout</Text>
+          <Text style={styles.linkText}>Back to Rougely</Text>
         </Link>
       </View>
     </>
