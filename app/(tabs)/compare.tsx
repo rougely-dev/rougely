@@ -2,7 +2,6 @@ import React, { useMemo } from 'react';
 import { View, Text, ScrollView, Image, StyleSheet, Pressable } from 'react-native';
 import { X, Compass } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
-import { PRODUCTS } from '@/data/products';
 import { calculateRoi, money, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
 import { radius, space, palette } from '@/constants/theme';
@@ -10,16 +9,16 @@ import { RoiBadge, TrendIndicator } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
 
 export default function CompareScreen() {
-  const { colors, compare, toggleCompare, assumptions } = useApp();
+  const { colors, compare, toggleCompare, assumptions, catalog } = useApp();
   const router = useRouter();
 
   const items = useMemo(
     () =>
       compare
-        .map((id) => PRODUCTS.find((p) => p.id === id))
+        .map((id) => catalog[id])
         .filter(Boolean)
         .map((p) => ({ product: p!, roi: calculateRoi(p!, assumptions) })),
-    [compare, assumptions],
+    [compare, assumptions, catalog],
   );
 
   if (!items.length) {
@@ -54,19 +53,23 @@ export default function CompareScreen() {
       label: 'Wholesale range',
       render: (i) => (
         <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
-          {money(i.product.wholesaleLow)} – {money(i.product.wholesaleHigh)}
+          {i.product.wholesaleMatched
+            ? `${money(i.product.wholesaleLow)} – ${money(i.product.wholesaleHigh)}`
+            : 'n/a'}
         </Text>
       ),
     },
     {
       label: 'ROI',
-      render: (i) => <RoiBadge roi={i.roi.roiPct} size="sm" />,
+      render: (i) => (
+        <RoiBadge roi={i.roi.roiPct} size="sm" hasQuote={i.product.wholesaleMatched} />
+      ),
     },
     {
       label: 'Profit / unit',
       render: (i) => (
         <Text style={{ fontWeight: '800', color: palette.green }}>
-          {money(i.roi.profitPerUnit)}
+          {i.product.wholesaleMatched ? money(i.roi.profitPerUnit) : 'n/a'}
         </Text>
       ),
     },
@@ -75,6 +78,11 @@ export default function CompareScreen() {
       render: (i) => (
         <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
           {compactNumber(i.product.monthlySales)}
+          {i.product.monthlySalesEstimated
+            ? '~'
+            : i.product.monthlySalesIsLowerBound
+              ? '+'
+              : ''}
         </Text>
       ),
     },
@@ -82,14 +90,16 @@ export default function CompareScreen() {
       label: 'BSR',
       render: (i) => (
         <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
-          #{i.product.salesRank}
+          {i.product.salesRank ? `#${i.product.salesRank}` : 'n/a'}
         </Text>
       ),
     },
     {
       label: 'Rank change',
       render: (i) =>
-        i.product.rankChange < 0 ? (
+        i.product.rankChange === 0 ? (
+          <Text style={{ fontWeight: '800', color: colors.textMuted }}>No change</Text>
+        ) : i.product.rankChange > 0 ? (
           <Text style={{ fontWeight: '800', color: palette.green }}>
             ▲ {Math.abs(i.product.rankChange)} places
           </Text>
@@ -120,11 +130,18 @@ export default function CompareScreen() {
       label: 'Est. monthly profit',
       render: (i) => (
         <Text style={{ fontWeight: '800', color: palette.green }}>
-          ${compactNumber(i.roi.monthlyProfit)}
+          {i.product.wholesaleMatched ? `$${compactNumber(i.roi.monthlyProfit)}` : 'n/a'}
         </Text>
       ),
     },
-    { label: 'Total landed cost', render: (i) => money(i.roi.totalCost) },
+    {
+      label: 'Total landed cost',
+      render: (i) => (
+        <Text style={{ fontSize: 13, fontWeight: '600', color: colors.text }}>
+          {i.product.wholesaleMatched ? money(i.roi.totalCost) : 'n/a'}
+        </Text>
+      ),
+    },
   ];
 
   return (

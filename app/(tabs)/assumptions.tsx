@@ -126,14 +126,14 @@ export default function AssumptionsScreen() {
         </View>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
           Turn off FBA to model FBM shipping from your own warehouse. FBA fees
-          are estimated from each product's size tier in the sample data.
+          are estimated from each product's listed weight and price tier.
         </Text>
       </Card>
 
       <Card style={{ gap: space.lg }}>
         <SectionTitle
           title="Dashboard filters"
-          subtitle="Applied to the Scout list and the saved shortlist."
+          subtitle="Applied to the live results and the saved shortlist."
           right={
             <Pressable onPress={resetFilters} style={{ flexDirection: 'row', gap: 6, alignItems: 'center' }}>
               <RotateCcw size={14} color={colors.textMuted} />
@@ -195,21 +195,23 @@ export default function AssumptionsScreen() {
         <SectionTitle title="How ROI is calculated" />
         <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 20 }}>
           ROI % = (Amazon price − wholesale cost − referral fee − FBA fee −
-          shipping − prep) ÷ (wholesale cost + shipping + prep) × 100. It is the
-          return on the money you actually deploy per unit. Wholesale cost uses
-          the midpoint of the Alibaba / 1688 quote range.
+          shipping − prep) ÷ total landed cost × 100. It is the return on every
+          dollar it costs you to sell one unit. Wholesale cost uses the
+          midpoint of the matched Alibaba / 1688 quote range.
         </Text>
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
-          <Pill label="Gold ≥ 120%" tone="warn" />
-          <Pill label="Silver ≥ 80%" tone="neutral" />
-          <Pill label="Bronze ≥ 50%" tone="warn" />
+          <Pill label="Gold ≥ 100%" tone="warn" />
+          <Pill label="Silver ≥ 60%" tone="neutral" />
+          <Pill label="Bronze ≥ 30%" tone="warn" />
         </View>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
           <Info size={15} color={colors.textMuted} />
           <Text style={{ color: colors.textMuted, fontSize: 12, flex: 1, lineHeight: 18 }}>
-            All numbers are realistic sample data for the MVP. The data layer is
-            shaped so live Amazon, 1688 and Alibaba connectors can replace it
-            without touching the UI.
+            Every figure comes from live Amazon and Made-in-China data pulled
+            when you search. ROI is only shown for products where a wholesale
+            quote genuinely matched the listing — otherwise it stays hidden
+            rather than guessing. Volumes marked “~” are estimated from Best
+            Sellers Rank, and “+” means Amazon reported a bucket such as 10K+.
           </Text>
         </View>
       </Card>

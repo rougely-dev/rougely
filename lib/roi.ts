@@ -46,20 +46,27 @@ export type RoiResult = {
 };
 
 export function calculateRoi(product: Product, a: Assumptions): RoiResult {
-  const wholesaleCost = (product.wholesaleLow + product.wholesaleHigh) / 2;
+  /** Without a genuine supplier quote there is no honest ROI to show. */
+  const hasQuote = product.wholesaleMatched && product.wholesaleLow > 0;
+  const wholesaleCost = hasQuote
+    ? (product.wholesaleLow + product.wholesaleHigh) / 2
+    : 0;
   const referralFee = (product.amazonPrice * a.referralFeePct) / 100;
   const fbaFee = a.useFba ? product.fbaFee : 0;
   const shipping = a.shippingPerUnit + product.weightKg * 1.2;
   const prep = a.prepCostPerUnit;
   const totalCost = wholesaleCost + referralFee + fbaFee + shipping + prep;
   const profitPerUnit = product.amazonPrice - totalCost;
-  /** money-on-money return on the capital actually deployed (goods + logistics) */
-  const invested = wholesaleCost + shipping + prep;
-  const roiPct = invested > 0 ? (profitPerUnit / invested) * 100 : 0;
+  /**
+   * Return on the full landed cost of selling one unit (goods, fees, freight
+   * and prep). Using only the goods cost produced four-figure "ROI" figures
+   * that were mathematically true but meaningless to a seller.
+   */
+  const roiPct = hasQuote && totalCost > 0 ? (profitPerUnit / totalCost) * 100 : 0;
   const marginPct =
     product.amazonPrice > 0 ? (profitPerUnit / product.amazonPrice) * 100 : 0;
   const monthlyRevenue = product.amazonPrice * product.monthlySales;
-  const monthlyProfit = profitPerUnit * product.monthlySales;
+  const monthlyProfit = hasQuote ? profitPerUnit * product.monthlySales : 0;
   const competitionScore = COMPETITION_SCORE[product.competition];
   const momentumScore =
     product.momentum === 'Rising'
@@ -68,11 +75,13 @@ export function calculateRoi(product: Product, a: Assumptions): RoiResult {
         ? 55
         : 20;
 
-  const score =
+  const score = Math.min(
+    100,
     roiPct * 0.45 +
-    (100 - competitionScore) * 0.2 +
-    momentumScore * 0.25 +
-    product.demandStability * 0.1;
+      (100 - competitionScore) * 0.2 +
+      momentumScore * 0.25 +
+      product.demandStability * 0.1,
+  );
 
   return {
     id: product.id,
@@ -122,9 +131,9 @@ export const DEFAULT_FILTERS: Filters = {
 };
 
 export function roiTone(roi: number) {
-  if (roi >= 120) return 'gold';
-  if (roi >= 80) return 'silver';
-  if (roi >= 50) return 'bronze';
+  if (roi >= 100) return 'gold';
+  if (roi >= 60) return 'silver';
+  if (roi >= 30) return 'bronze';
   return 'muted';
 }
 

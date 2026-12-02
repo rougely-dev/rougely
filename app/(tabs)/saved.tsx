@@ -9,7 +9,6 @@ import {
 } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Compass, Trash2 } from 'lucide-react-native';
-import { PRODUCTS } from '@/data/products';
 import { calculateRoi, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
 import { space, palette } from '@/constants/theme';
@@ -17,7 +16,8 @@ import { OpportunityCard } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
 
 export default function SavedScreen() {
-  const { colors, saved, assumptions, toggleSaved, clearCompare } = useApp();
+  const { colors, saved, assumptions, toggleSaved, clearCompare, catalog } =
+    useApp();
   const router = useRouter();
   const { width } = useWindowDimensions();
   const isWide = width > 900;
@@ -25,17 +25,19 @@ export default function SavedScreen() {
   const items = useMemo(
     () =>
       saved
-        .map((id) => PRODUCTS.find((p) => p.id === id))
+        .map((id) => catalog[id])
         .filter(Boolean)
         .map((p) => ({ product: p!, roi: calculateRoi(p!, assumptions) }))
         .sort((a, b) => b.roi.roiPct - a.roi.roiPct),
-    [saved, assumptions],
+    [saved, assumptions, catalog],
   );
 
-  const totalProfit = items.reduce((s, i) => s + i.roi.monthlyProfit, 0);
-  const avgRoi = items.length
-    ? items.reduce((s, i) => s + i.roi.roiPct, 0) / items.length
+  const quoted = items.filter((i) => i.product.wholesaleMatched);
+  const totalProfit = quoted.reduce((s, i) => s + i.roi.monthlyProfit, 0);
+  const avgRoi = quoted.length
+    ? quoted.reduce((s, i) => s + i.roi.roiPct, 0) / quoted.length
     : 0;
+  const noQuoteCount = items.length - quoted.length;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -66,21 +68,46 @@ export default function SavedScreen() {
                   />
                   <Summary
                     label="Average ROI"
-                    value={`${Math.round(avgRoi)}%`}
+                    value={quoted.length ? `${Math.round(avgRoi)}%` : 'n/a'}
                     tone={palette.accent}
                   />
                   <Summary
                     label="Est. monthly profit"
-                    value={`$${compactNumber(totalProfit)}`}
+                    value={
+                      quoted.length
+                        ? `$${compactNumber(totalProfit)}${
+                            quoted.some((q) => q.product.monthlySalesIsLowerBound)
+                              ? '+'
+                              : ''
+                          }`
+                        : 'n/a'
+                    }
                     tone={palette.green}
                   />
                   <Summary
                     label="Est. monthly revenue"
                     value={`$${compactNumber(
                       items.reduce((s, i) => s + i.roi.monthlyRevenue, 0),
-                    )}`}
+                    )}${
+                      items.some((i) => i.product.monthlySalesIsLowerBound) ? '+' : ''
+                    }`}
                   />
                 </View>
+                {noQuoteCount > 0 ? (
+                  <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+                    {noQuoteCount} saved{' '}
+                    {noQuoteCount === 1 ? 'product has' : 'products have'} no
+                    verified wholesale quote yet, so ROI and profit are excluded
+                    from the averages above.
+                  </Text>
+                ) : null}
+                {items.some((i) => i.product.monthlySalesIsLowerBound) ? (
+                  <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
+                    A “+” means Amazon reported a bucket such as 10K+ units
+                    bought in the past month, so revenue and profit are lower
+                    bounds.
+                  </Text>
+                ) : null}
               </Card>
               <View style={{ flexDirection: 'row', gap: space.sm }}>
                 <Button

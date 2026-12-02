@@ -30,8 +30,8 @@ export default function TabLayout() {
       <Tabs.Screen
         name="index"
         options={{
-          title: 'Scout',
-          headerTitle: 'Rougely · Scout',
+          title: 'Discover',
+          headerTitle: 'Rougely',
           tabBarIcon: ({ color, size }) => <Compass color={color} size={size} />,
         }}
       />

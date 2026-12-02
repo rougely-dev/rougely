@@ -1,4 +1,4 @@
-import React, { useMemo, useState, useCallback } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   View,
   Text,
@@ -7,6 +7,7 @@ import {
   ScrollView,
   FlatList,
   Pressable,
+  ActivityIndicator,
   useWindowDimensions,
 } from 'react-native';
 import * as DocumentPicker from 'expo-document-picker';
@@ -18,46 +19,127 @@ import {
   Sparkles,
   Minus,
   Plus,
+  RefreshCw,
+  Radio,
 } from 'lucide-react-native';
-import { PRODUCTS, CATEGORIES } from '@/data/products';
+import { CATEGORIES, Product } from '@/data/products';
 import { calculateRoi, SortKey, SORT_LABELS } from '@/lib/roi';
 import { useApp } from '@/lib/store';
+import type { Query } from '@/lib/store';
+import { fetchOpportunities } from '@/lib/api';
 import { radius, space, palette } from '@/constants/theme';
 import { OpportunityCard } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
 
-export default function ScoutScreen() {
-  const { colors, assumptions, filters, setFilters, sort, setSort, query, setQuery } =
-    useApp();
+const SUGGESTIONS = [
+  'led strip lights',
+  'pet slow feeder bowl',
+  'self cleaning mop',
+  'under sink mat',
+  'dash cam 4k',
+];
+
+type Scored = { product: Product; roi: ReturnType<typeof calculateRoi> };
+
+export default function DiscoverScreen() {
+  const {
+    colors,
+    assumptions,
+    filters,
+    setFilters,
+    sort,
+    setSort,
+    query,
+    setQuery,
+    mergeProducts,
+  } = useApp();
   const { width } = useWindowDimensions();
   const isWide = width > 900;
+  const [input, setInput] = useState(query.text);
   const [showFilters, setShowFilters] = useState(false);
   const [importNote, setImportNote] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [warnings, setWarnings] = useState<string[]>([]);
+  const [scored, setScored] = useState<Scored[]>([]);
+  const [fetchedAt, setFetchedAt] = useState<string | null>(null);
+  const [totalResults, setTotalResults] = useState<number | null>(null);
+  const [wholesaleCount, setWholesaleCount] = useState(0);
+  const requestId = useRef(0);
+  const lastRequested = useRef('');
 
-  const results = useMemo(() => {
-    const scored = PRODUCTS.map((p) => ({
-      product: p,
-      roi: calculateRoi(p, assumptions),
-    }));
-
-    const q = query.text.trim().toLowerCase();
-    let filtered = scored;
-    if (q) {
-      filtered = filtered.filter(({ product }) => {
-        if (query.source === 'category') {
-          return product.category.toLowerCase() === q;
-        }
-        return (
-          product.asin.toLowerCase().includes(q) ||
-          product.title.toLowerCase().includes(q) ||
-          product.brand.toLowerCase().includes(q) ||
-          product.category.toLowerCase().includes(q) ||
-          product.tags.some((t) => t.includes(q))
+  const runSearch = useCallback(
+    async (text: string, source: string) => {
+      const trimmed = text.trim();
+      if (!trimmed) return;
+      const requestKey = `${source}:${trimmed}`;
+      if (lastRequested.current === requestKey) return;
+      lastRequested.current = requestKey;
+      const id = ++requestId.current;
+      setLoading(true);
+      setError(null);
+      try {
+        const asins =
+          source === 'asin' || source === 'csv'
+            ? extractAsins(trimmed)
+            : undefined;
+        const response = await fetchOpportunities({
+          keyword: asins?.length ? '' : trimmed,
+          asins,
+          limit: 12,
+        });
+        if (id !== requestId.current) return;
+        const next: Scored[] = response.opportunities.map((product) => ({
+          product,
+          roi: calculateRoi(product, assumptions),
+        }));
+        setScored(next);
+        mergeProducts(response.opportunities);
+        setWarnings(response.errors ?? []);
+        setFetchedAt(response.fetchedAt ?? null);
+        setTotalResults(response.totalSearchResults ?? null);
+        setWholesaleCount(response.wholesaleOfferCount ?? 0);
+      } catch (e) {
+        if (id !== requestId.current) return;
+        setError(
+          e instanceof Error
+            ? e.message
+            : 'Could not reach the live data service.',
         );
-      });
-    }
+        setScored([]);
+      } finally {
+        if (id === requestId.current) setLoading(false);
+      }
+    },
+    [assumptions, mergeProducts],
+  );
 
-    filtered = filtered.filter(({ product, roi }) => {
+  const handleSearch = useCallback(
+    (text: string, source: Query['source']) => {
+      setInput(text);
+      setQuery({ text, source });
+      if (text.trim()) {
+        lastRequested.current = '';
+        runSearch(text, source);
+      } else {
+        requestId.current += 1;
+        setScored([]);
+        setError(null);
+        setWarnings([]);
+      }
+    },
+    [runSearch, setQuery],
+  );
+
+  useEffect(() => {
+    if (!query.text.trim()) return;
+    if (lastRequested.current === `${query.source}:${query.text.trim()}`) return;
+    runSearch(query.text, query.source);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [query.text]);
+
+  const visible = useMemo(() => {
+    const filtered = scored.filter(({ product, roi }) => {
       if (roi.roiPct < filters.minRoi) return false;
       if (roi.competitionScore > filters.maxCompetitionScore) return false;
       if (filters.category && product.category !== filters.category) return false;
@@ -86,26 +168,16 @@ export default function ScoutScreen() {
         break;
     }
     return sorted;
-  }, [assumptions, filters, query, sort]);
+  }, [scored, filters, sort]);
 
-  const handleSearch = useCallback(
-    (
-      text: string,
-      source: 'keyword' | 'category' | 'asin' | 'csv' | 'none',
-    ) => {
-      setQuery({ text, source });
-    },
-    [setQuery],
-  );
-
-  const detectSource = (text: string) => {
+  const detectSource = (text: string): Query['source'] => {
     const t = text.trim();
-    if (/^B0[A-Z0-9]{8}$/i.test(t)) return 'asin' as const;
+    if (/^B0[A-Z0-9]{8}$/i.test(t)) return 'asin';
     if (/amazon\.(com|co\.[a-z]{2,4})\/(dp|gp\/product)\//i.test(t))
-      return 'asin' as const;
+      return 'asin';
     if (CATEGORIES.some((c) => c.toLowerCase() === t.toLowerCase()))
-      return 'category' as const;
-    return 'keyword' as const;
+      return 'category';
+    return 'keyword';
   };
 
   const resetFilters = () =>
@@ -129,16 +201,21 @@ export default function ScoutScreen() {
       const text = await fetch(file.uri).then((r) => r.text());
       const lines = text.split(/\r?\n/).filter((l) => l.trim());
       const asins = lines
-        .map((l) => l.split(',')[0]?.trim().replace(/"/g, ''))
-        .filter((l) => !!l && l.length > 3)
-        .slice(0, 50);
-      const matched = asins.filter((a) =>
-        PRODUCTS.some((p) => p.asin.toLowerCase() === a.toLowerCase()),
-      );
+        .flatMap((l) => l.split(/[,\t;]/))
+        .map((l) => l.trim().replace(/"/g, '').toUpperCase())
+        .filter((l) => /^[A-Z0-9]{10}$/.test(l))
+        .slice(0, 20);
+      if (!asins.length) {
+        setImportNote(
+          'No ASINs found in that file. Put one ASIN per row in the first column.',
+        );
+        return;
+      }
+      setImportNote(`Scanning ${asins.length} ASINs from ${file.name}…`);
+      await runSearch(asins.join(','), 'csv');
       setImportNote(
-        `Imported ${asins.length} rows from ${file.name} — ${matched.length} matched live opportunities.`,
+        `Analysed ${asins.length} ASINs from ${file.name} against live Amazon data.`,
       );
-      if (matched.length) handleSearch(matched[0], 'csv');
     } catch {
       setImportNote(
         'Could not read that file. Try a plain .csv with ASINs in the first column.',
@@ -156,8 +233,8 @@ export default function ScoutScreen() {
           </Text>
         </View>
         <Text style={[styles.heroBody, { color: colors.textMuted }]}>
-          Cross-reference Amazon demand signals with Alibaba / 1688 wholesale
-          pricing. Every score recalculates instantly when you tweak your cost
+          Live Amazon demand signals matched against real Chinese wholesale
+          quotes. Every score recalculates instantly when you tweak your cost
           assumptions.
         </Text>
 
@@ -173,46 +250,53 @@ export default function ScoutScreen() {
           >
             <Search size={16} color={colors.textMuted} />
             <TextInput
-              value={query.text}
-              onChangeText={(t) => handleSearch(t, detectSource(t))}
+              value={input}
+              onChangeText={setInput}
+              onSubmitEditing={() =>
+                handleSearch(input, detectSource(input))
+              }
               placeholder="led strip lights  ·  B0CT7V8X2K  ·  amazon.com/dp/..."
               placeholderTextColor={colors.textMuted}
               style={[styles.input, { color: colors.text }]}
               autoCorrect={false}
+              returnKeyType="search"
             />
-            {query.text ? (
+            {input ? (
               <Pressable onPress={() => handleSearch('', 'none')}>
                 <X size={16} color={colors.textMuted} />
               </Pressable>
             ) : null}
           </View>
-          <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
-            {['Home & Kitchen', 'Pet Supplies', 'Kitchen Gadgets', 'Beauty & Health'].map(
-              (c) => (
-                <Pressable
-                  key={c}
-                  onPress={() => handleSearch(c, 'category')}
-                  style={[
-                    styles.chip,
-                    {
-                      backgroundColor:
-                        query.text === c ? palette.accent : colors.surfaceAlt,
-                    },
-                  ]}
-                >
-                  <Text
-                    style={{
-                      fontSize: 12,
-                      fontWeight: '700',
-                      color: query.text === c ? '#fff' : colors.textMuted,
-                    }}
+
+          {!query.text && !input ? (
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>
+                TRY A LIVE SEARCH
+              </Text>
+              <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
+                {SUGGESTIONS.map((s) => (
+                  <Pressable
+                    key={s}
+                    onPress={() => handleSearch(s, 'keyword')}
+                    style={[
+                      styles.chip,
+                      { backgroundColor: colors.surfaceAlt },
+                    ]}
                   >
-                    {c}
-                  </Text>
-                </Pressable>
-              ),
-            )}
-          </View>
+                    <Text
+                      style={{
+                        fontSize: 12,
+                        fontWeight: '700',
+                        color: colors.textMuted,
+                      }}
+                    >
+                      {s}
+                    </Text>
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          ) : null}
         </View>
 
         <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
@@ -229,10 +313,23 @@ export default function ScoutScreen() {
             onPress={() => setShowFilters((s) => !s)}
           />
           <Button label="Reset filters" variant="ghost" onPress={resetFilters} />
+          {query.text ? (
+            <Button
+              label="Refresh"
+              variant="outline"
+              icon={<RefreshCw size={14} color={colors.text} />}
+              onPress={() => {
+                lastRequested.current = '';
+                runSearch(query.text, query.source);
+              }}
+            />
+          ) : null}
         </View>
 
         {importNote ? (
-          <Text style={{ color: palette.green, fontSize: 12, fontWeight: '600' }}>
+          <Text
+            style={{ color: palette.green, fontSize: 12, fontWeight: '600' }}
+          >
             {importNote}
           </Text>
         ) : null}
@@ -313,7 +410,9 @@ export default function ScoutScreen() {
                     styles.chip,
                     {
                       backgroundColor:
-                        filters.category === c ? palette.accent : colors.surfaceAlt,
+                        filters.category === c
+                          ? palette.accent
+                          : colors.surfaceAlt,
                     },
                   ]}
                 >
@@ -358,45 +457,135 @@ export default function ScoutScreen() {
         </Card>
       ) : null}
 
-      <View style={{ gap: space.sm }}>
-        <SectionTitle
-          title={`${results.length} opportunit${results.length === 1 ? 'y' : 'ies'} ranked`}
-          subtitle="Gold / silver / bronze marks the top three by your current sort."
-        />
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ gap: 6 }}
-        >
-          {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
-            <Pressable
-              key={k}
-              onPress={() => setSort(k)}
-              style={[
-                styles.chip,
-                { backgroundColor: sort === k ? colors.text : colors.surfaceAlt },
-              ]}
+      {loading ? (
+        <Card style={{ gap: space.md }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+            <ActivityIndicator color={palette.accent} />
+            <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
+              Pulling live Amazon and supplier data…
+            </Text>
+          </View>
+          <Text style={{ color: colors.textMuted, fontSize: 13 }}>
+            Scraping search results, product pages and wholesale quotes. This
+            usually takes a few seconds.
+          </Text>
+          <View style={{ gap: space.sm }}>
+            {[0, 1, 2].map((i) => (
+              <View
+                key={i}
+                style={[
+                  styles.skeleton,
+                  { backgroundColor: colors.surfaceAlt },
+                ]}
+              />
+            ))}
+          </View>
+        </Card>
+      ) : null}
+
+      {error ? (
+        <Card style={{ gap: space.md, borderColor: palette.red }}>
+          <Text style={{ color: palette.red, fontWeight: '800', fontSize: 15 }}>
+            Live data request failed
+          </Text>
+          <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>
+            {error}
+          </Text>
+          <Button
+            label="Try again"
+            variant="outline"
+            onPress={() => {
+              lastRequested.current = '';
+              runSearch(query.text, query.source);
+            }}
+          />
+        </Card>
+      ) : null}
+
+      {warnings.length ? (
+        <Card style={{ gap: 6, borderColor: palette.amber }}>
+          <Text style={{ color: palette.amber, fontWeight: '700', fontSize: 13 }}>
+            Partial data
+          </Text>
+          {warnings.map((w) => (
+            <Text
+              key={w}
+              style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}
             >
-              <Text
-                style={{
-                  fontSize: 12,
-                  fontWeight: '700',
-                  color: sort === k ? colors.surface : colors.textMuted,
-                }}
-              >
-                {SORT_LABELS[k]}
-              </Text>
-            </Pressable>
+              {w}
+            </Text>
           ))}
-        </ScrollView>
-      </View>
+        </Card>
+      ) : null}
+
+      {scored.length ? (
+        <View style={{ gap: space.sm }}>
+          <SectionTitle
+            title={`${visible.length} opportunit${
+              visible.length === 1 ? 'y' : 'ies'
+            } ranked`}
+            subtitle={
+              totalResults
+                ? `From ${totalResults.toLocaleString()} live Amazon results${
+                    wholesaleCount
+                      ? ` and ${wholesaleCount} wholesale quotes`
+                      : ''
+                  }.`
+                : 'Live Amazon results with matched wholesale quotes.'
+            }
+            right={
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
+                <Radio size={13} color={palette.green} />
+                <Text
+                  style={{
+                    fontSize: 11,
+                    fontWeight: '700',
+                    color: palette.green,
+                  }}
+                >
+                  LIVE
+                </Text>
+              </View>
+            }
+          />
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={{ gap: 6 }}
+          >
+            {(Object.keys(SORT_LABELS) as SortKey[]).map((k) => (
+              <Pressable
+                key={k}
+                onPress={() => setSort(k)}
+                style={[
+                  styles.chip,
+                  {
+                    backgroundColor:
+                      sort === k ? colors.text : colors.surfaceAlt,
+                  },
+                ]}
+              >
+                <Text
+                  style={{
+                    fontSize: 12,
+                    fontWeight: '700',
+                    color: sort === k ? colors.surface : colors.textMuted,
+                  }}
+                >
+                  {SORT_LABELS[k]}
+                </Text>
+              </Pressable>
+            ))}
+          </ScrollView>
+        </View>
+      ) : null}
     </View>
   );
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
       <FlatList
-        data={results}
+        data={visible}
         keyExtractor={(item) => item.product.id}
         numColumns={isWide ? 2 : 1}
         columnWrapperStyle={isWide ? { gap: space.lg } : undefined}
@@ -409,11 +598,31 @@ export default function ScoutScreen() {
         }}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={
-          <EmptyState
-            title="No products match these filters"
-            body="Loosen the minimum ROI or competition threshold, or search for a different keyword. Switching the sort order also reveals more of the sample catalogue."
-            action={<Button label="Clear filters" variant="outline" onPress={resetFilters} />}
-          />
+          loading || error ? null : scored.length ? (
+            <EmptyState
+              title="No products match these filters"
+              body="Loosen the minimum ROI or competition threshold, or try a different keyword."
+              action={
+                <Button
+                  label="Clear filters"
+                  variant="outline"
+                  onPress={resetFilters}
+                />
+              }
+            />
+          ) : (
+            <EmptyState
+              title="Start with a live search"
+              body="Enter a product keyword like “led strip lights”, paste an Amazon ASIN, or upload a CSV of ASINs. Rougely pulls the live Amazon ranking and real supplier quotes for you."
+              action={
+                <Button
+                  label="Search led strip lights"
+                  variant="primary"
+                  onPress={() => handleSearch('led strip lights', 'keyword')}
+                />
+              }
+            />
+          )
         }
         renderItem={({ item, index }) => (
           <View style={isWide ? { flex: 1 } : undefined}>
@@ -427,6 +636,18 @@ export default function ScoutScreen() {
       />
     </View>
   );
+}
+
+function extractAsins(text: string): string[] {
+  const matches = text.match(/B0[A-Z0-9]{8}/gi);
+  if (matches && matches.length) {
+    return Array.from(new Set(matches.map((m) => m.toUpperCase())));
+  }
+  const urlMatch = text.match(
+    /amazon\.[^/]+\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i,
+  );
+  if (urlMatch) return [urlMatch[1].toUpperCase()];
+  return [];
 }
 
 function Stepper({
@@ -454,9 +675,20 @@ function Stepper({
   return (
     <View style={{ gap: 6 }}>
       <View
-        style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}
+        style={{
+          flexDirection: 'row',
+          justifyContent: 'space-between',
+          alignItems: 'center',
+        }}
       >
-        <Text style={{ fontSize: 11, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+        <Text
+          style={{
+            fontSize: 11,
+            fontWeight: '700',
+            letterSpacing: 0.4,
+            color: colors.textMuted,
+          }}
+        >
           {label.toUpperCase()}
         </Text>
         <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
@@ -483,7 +715,10 @@ function Stepper({
         <View
           style={[
             styles.fill,
-            { width: `${Math.max(0, Math.min(1, pct)) * 100}%`, backgroundColor: palette.accent },
+            {
+              width: `${Math.max(0, Math.min(1, pct)) * 100}%`,
+              backgroundColor: palette.accent,
+            },
           ]}
         />
       </View>
@@ -535,4 +770,5 @@ const styles = StyleSheet.create({
   },
   track: { height: 6, borderRadius: 3, overflow: 'hidden' },
   fill: { height: '100%' },
+  skeleton: { height: 76, borderRadius: radius.md },
 });

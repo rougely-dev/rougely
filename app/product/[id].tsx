@@ -20,8 +20,8 @@ import {
   TrendingDown,
   Minus,
 } from 'lucide-react-native';
-import { PRODUCTS } from '@/data/products';
 import { calculateRoi, money, compactNumber } from '@/lib/roi';
+import { momentumLabel } from '@/data/products';
 import { useApp } from '@/lib/store';
 import { radius, space, palette } from '@/constants/theme';
 import { RoiBadge } from '@/components/OpportunityCard';
@@ -30,12 +30,12 @@ import { Card, Pill, SectionTitle, Button } from '@/components/ui';
 export default function ProductDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
-  const { colors, assumptions, saved, toggleSaved, compare, toggleCompare } =
+  const { colors, assumptions, saved, toggleSaved, compare, toggleCompare, catalog } =
     useApp();
   const { width } = useWindowDimensions();
   const isWide = width > 800;
 
-  const product = PRODUCTS.find((p) => p.id === id);
+  const product = catalog[id];
   const roi = useMemo(
     () => (product ? calculateRoi(product, assumptions) : null),
     [product, assumptions],
@@ -45,7 +45,18 @@ export default function ProductDetailScreen() {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, padding: space.xl }}>
         <Text style={{ color: colors.text, fontSize: 16, fontWeight: '700' }}>
-          Product not found
+          Product not in your live results
+        </Text>
+        <Text
+          style={{
+            color: colors.textMuted,
+            fontSize: 13,
+            lineHeight: 19,
+            marginTop: 8,
+          }}
+        >
+          This listing is not in the current result set. Run a live search for it
+          first, or go back and pick a product from the results.
         </Text>
         <Pressable onPress={() => router.back()} style={{ marginTop: 12 }}>
           <Text style={{ color: palette.accent, fontWeight: '700' }}>Go back</Text>
@@ -56,13 +67,14 @@ export default function ProductDetailScreen() {
 
   const isSaved = saved.includes(product.id);
   const isCompared = compare.includes(product.id);
-  const thinMargin = roi.marginPct < assumptions.targetMarginPct;
+  const hasQuote = product.wholesaleMatched && product.wholesaleLow > 0;
+  const thinMargin = hasQuote && roi.marginPct < assumptions.targetMarginPct;
 
   const breakdown = [
     { label: 'Amazon selling price', value: money(product.amazonPrice), tone: colors.text },
     {
       label: 'Wholesale cost (mid)',
-      value: `-${money(roi.wholesaleCost)}`,
+      value: hasQuote ? `-${money(roi.wholesaleCost)}` : 'n/a',
       tone: colors.textMuted,
     },
     {
@@ -87,22 +99,39 @@ export default function ProductDetailScreen() {
     },
     {
       label: 'Total cost',
-      value: money(roi.totalCost),
+      value: hasQuote ? money(roi.totalCost) : 'n/a',
       tone: colors.text,
     },
     {
       label: 'Profit per unit',
-      value: money(roi.profitPerUnit),
-      tone: roi.profitPerUnit >= 0 ? palette.green : palette.red,
+      value: hasQuote ? money(roi.profitPerUnit) : 'n/a',
+      tone:
+        !hasQuote
+          ? colors.textMuted
+          : roi.profitPerUnit >= 0
+            ? palette.green
+            : palette.red,
     },
   ];
 
   const stats = [
-    { label: 'Monthly units', value: compactNumber(product.monthlySales) },
-    { label: 'Best sellers rank', value: `#${product.salesRank}` },
+    {
+      label: 'Monthly units',
+      value: `${compactNumber(product.monthlySales)}${
+        product.monthlySalesEstimated
+          ? '~'
+          : product.monthlySalesIsLowerBound
+            ? '+'
+            : ''
+      }`,
+    },
+    { label: 'Best sellers rank', value: product.salesRank ? `#${product.salesRank}` : 'n/a' },
     { label: 'Monthly revenue', value: `$${compactNumber(roi.monthlyRevenue)}` },
-    { label: 'Monthly profit', value: `$${compactNumber(roi.monthlyProfit)}` },
-    { label: 'Rating', value: `${product.rating} ★` },
+    {
+      label: 'Monthly profit',
+      value: hasQuote ? `$${compactNumber(roi.monthlyProfit)}` : 'n/a',
+    },
+    { label: 'Rating', value: product.rating ? `${product.rating} ★` : 'n/a' },
     { label: 'Reviews', value: compactNumber(product.reviewCount) },
     { label: 'Competitors', value: `${product.competitorCount}` },
     { label: 'Demand stability', value: `${product.demandStability}/100` },
@@ -147,7 +176,7 @@ export default function ProductDetailScreen() {
             </Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
               <Pill
-                label={product.momentum}
+                label={momentumLabel(product.momentum, product.trendBasis)}
                 tone={
                   product.momentum === 'Rising'
                     ? 'good'
@@ -235,12 +264,25 @@ export default function ProductDetailScreen() {
               <Minus size={18} color={palette.amber} />
             )}
             <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', flex: 1 }}>
-              {product.rankChange < 0
-                ? `Ranked up ${Math.abs(product.rankChange)} places this month`
-                : `Rank dropped ${Math.abs(product.rankChange)} places this month`}
+              {product.trendBasis === 'peer-relative'
+                ? `Compared against other listings in this result set: ${
+                    product.salesGrowth > 0 ? '+' : ''
+                  }${product.salesGrowth}% versus the peer median`
+                : product.trendBasis === 'new'
+                  ? 'First snapshot for this listing, so no trend yet. Run the search again later to compare.'
+                  : `${product.rankChange > 0
+                      ? `Ranked up ${product.rankChange} places since the last snapshot`
+                      : product.rankChange < 0
+                        ? `Rank dropped ${Math.abs(product.rankChange)} places since the last snapshot`
+                        : 'Rank unchanged since the last snapshot'} · ${
+                      product.salesGrowth > 0 ? '+' : ''
+                    }${product.salesGrowth}% unit growth`}
               {' · '}
-              {product.salesGrowth > 0 ? '+' : ''}
-              {product.salesGrowth}% unit growth
+              {product.monthlySalesEstimated
+                ? 'monthly volume estimated from Best Sellers Rank'
+                : product.monthlySalesIsLowerBound
+                  ? 'Amazon-reported bucket (10K+), a lower bound'
+                  : 'Amazon-reported monthly volume'}
             </Text>
           </View>
         </Card>
@@ -248,7 +290,7 @@ export default function ProductDetailScreen() {
         <Card style={{ flex: 1, gap: space.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
             <SectionTitle title="Unit economics" subtitle="Per unit, at current assumptions" />
-            <RoiBadge roi={roi.roiPct} />
+            <RoiBadge roi={roi.roiPct} hasQuote={hasQuote} />
           </View>
           {breakdown.map((b, i) => (
             <View
@@ -273,43 +315,95 @@ export default function ProductDetailScreen() {
               {assumptions.targetMarginPct}%.
             </Text>
           ) : null}
+          {!product.weightKnown ? (
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+              Weight is not listed on this Amazon page, so shipping and FBA
+              fees use a 0.5 kg assumption. Adjust the defaults in Assumptions.
+            </Text>
+          ) : null}
         </Card>
       </View>
 
       <Card style={{ gap: space.sm }}>
         <SectionTitle title="Sourcing" subtitle="Where to buy it cheap" />
-        <View style={{ flexDirection: 'row', gap: space.lg, flexWrap: 'wrap' }}>
-          <View style={{ gap: 2 }}>
-            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
-              QUOTE RANGE
+        {hasQuote ? (
+          <>
+            <View style={{ flexDirection: 'row', gap: space.lg, flexWrap: 'wrap' }}>
+              <View style={{ gap: 2 }}>
+                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                  QUOTE RANGE
+                </Text>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                  {money(product.wholesaleLow)} – {money(product.wholesaleHigh)}
+                </Text>
+              </View>
+              <View style={{ gap: 2 }}>
+                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                  SUPPLIER
+                </Text>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                  {product.supplierCompany ?? product.supplier}
+                </Text>
+              </View>
+              <View style={{ gap: 2 }}>
+                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                  MIN. ORDER
+                </Text>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                  {product.supplierMoq || 'n/a'}
+                </Text>
+              </View>
+              <View style={{ gap: 2 }}>
+                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                  UNIT WEIGHT
+                </Text>
+                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                  {product.weightKnown ? `${product.weightKg} kg` : 'n/a'}
+                </Text>
+              </View>
+            </View>
+            <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+              <Button
+                label="Open matched supplier quote"
+                variant="primary"
+                icon={<ExternalLink size={14} color="#fff" />}
+                onPress={() =>
+                  Linking.openURL(
+                    product.supplierOfferUrl ?? product.supplierSearchUrl,
+                  )
+                }
+              />
+              <Button
+                label="Search Alibaba / 1688"
+                variant="outline"
+                icon={<ExternalLink size={14} color={colors.text} />}
+                onPress={() => Linking.openURL(product.supplierSearchUrl)}
+              />
+            </View>
+          </>
+        ) : (
+          <>
+            <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>
+              No verified wholesale quote matched this listing yet, so ROI and
+              profit are hidden rather than guessed. Use the supplier link below
+              to price it yourself, then enter the landed cost in Assumptions.
             </Text>
-            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
-              {money(product.wholesaleLow)} – {money(product.wholesaleHigh)}
-            </Text>
-          </View>
-          <View style={{ gap: 2 }}>
-            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
-              SUPPLIER
-            </Text>
-            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
-              {product.supplier}
-            </Text>
-          </View>
-          <View style={{ gap: 2 }}>
-            <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
-              UNIT WEIGHT
-            </Text>
-            <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
-              {product.weightKg} kg
-            </Text>
-          </View>
-        </View>
-        <Button
-          label={`Search ${product.supplier} for this product`}
-          variant="primary"
-          icon={<ExternalLink size={14} color="#fff" />}
-          onPress={() => Linking.openURL(product.supplierSearchUrl)}
-        />
+            <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
+              <Button
+                label={`Search ${product.supplier}`}
+                variant="primary"
+                icon={<ExternalLink size={14} color="#fff" />}
+                onPress={() => Linking.openURL(product.supplierSearchUrl)}
+              />
+              <Button
+                label="Search Alibaba / 1688"
+                variant="outline"
+                icon={<ExternalLink size={14} color={colors.text} />}
+                onPress={() => Linking.openURL(product.supplierSearchUrl)}
+              />
+            </View>
+          </>
+        )}
       </Card>
     </ScrollView>
   );

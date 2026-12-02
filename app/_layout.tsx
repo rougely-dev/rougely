@@ -81,7 +81,7 @@ function Shell() {
                 body="Shortlist products and line them up side by side before you buy stock."
               />
             </View>
-            <Button label="Start scouting" onPress={close} />
+            <Button label="Start exploring" onPress={close} />
           </View>
         </View>
       </Modal>

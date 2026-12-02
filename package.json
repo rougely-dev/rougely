@@ -4,7 +4,9 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "dev": "EXPO_NO_TELEMETRY=1 expo start --port 4000 --host lan",
+    "dev": "bun run scripts/dev.ts",
+    "dev:web": "EXPO_NO_TELEMETRY=1 expo start --port 4000 --host lan",
+    "scraper": "bun run server/scraper.ts",
     "build:web": "expo export --platform web",
     "typecheck": "tsc --noEmit"
   },
@@ -46,6 +48,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.25.2",
+    "@types/bun": "^1.4.5",
     "@types/react": "~19.1.10",
     "typescript": "~5.9.2"
   }

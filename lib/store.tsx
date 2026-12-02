@@ -16,8 +16,11 @@ import {
   SortKey,
 } from '@/lib/roi';
 import { ThemeMode, ThemeColors, lightColors, darkColors } from '@/constants/theme';
+import { Product } from '@/data/products';
 
 const STORAGE_KEY = 'rougely.state.v1';
+const CATALOG_KEY = 'rougely.catalog.v1';
+const MAX_CATALOG = 250;
 
 export type Query = {
   text: string;
@@ -46,6 +49,10 @@ type AppState = {
   setQuery: (q: Query) => void;
   onboardingSeen: boolean;
   completeOnboarding: () => void;
+  /** live product catalogue keyed by id, populated from live scrapes */
+  catalog: Record<string, Product>;
+  mergeProducts: (products: Product[]) => void;
+  getProduct: (id: string) => Product | undefined;
 };
 
 const AppContext = createContext<AppState | null>(null);
@@ -63,6 +70,34 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [compare, setCompare] = useState<string[]>([]);
   const [query, setQuery] = useState<Query>({ text: '', source: 'none' });
   const [onboardingSeen, setOnboardingSeen] = useState(false);
+  const [catalog, setCatalog] = useState<Record<string, Product>>({});
+
+  useEffect(() => {
+    let cancelled = false;
+    AsyncStorage.getItem(CATALOG_KEY)
+      .then((raw) => {
+        if (cancelled || !raw) return;
+        try {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object') {
+            setCatalog(parsed as Record<string, Product>);
+          }
+        } catch {
+          // ignore malformed cache
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!ready || !Object.keys(catalog).length) return;
+    AsyncStorage.setItem(CATALOG_KEY, JSON.stringify(catalog)).catch(
+      () => undefined,
+    );
+  }, [ready, catalog]);
 
   useEffect(() => {
     let cancelled = false;
@@ -149,6 +184,27 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     );
   }, []);
 
+  const mergeProducts = useCallback((products: Product[]) => {
+    if (!products.length) return;
+    setCatalog((prev) => {
+      const next = { ...prev };
+      for (const product of products) next[product.id] = product;
+      const entries = Object.entries(next);
+      if (entries.length > MAX_CATALOG) {
+        entries.sort((a, b) =>
+          b[1].sources.fetchedAt.localeCompare(a[1].sources.fetchedAt),
+        );
+        return Object.fromEntries(entries.slice(0, MAX_CATALOG));
+      }
+      return next;
+    });
+  }, []);
+
+  const getProduct = useCallback(
+    (id: string) => catalog[id],
+    [catalog],
+  );
+
   const value: AppState = {
     ready,
     mode,
@@ -171,6 +227,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setQuery,
     onboardingSeen,
     completeOnboarding: () => setOnboardingSeen(true),
+    catalog,
+    mergeProducts,
+    getProduct,
   };
 
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
