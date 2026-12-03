@@ -11,7 +11,7 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { getOpportunities } from './lib/live.js';
-import { getBoard, warmBoard } from './lib/board.js';
+import { getBoard, warmBoard, boardStorage } from './lib/board.js';
 import { historyStats } from './lib/rankHistory.js';
 
 const PORT = Number(process.env.PORT || 8080);
@@ -170,11 +170,14 @@ const server = createServer(async (req, res) => {
      */
     if (url.pathname === '/api/history') {
       const stats = await historyStats();
+      const board = await boardStorage();
       res.writeHead(200, {
         'content-type': 'application/json; charset=utf-8',
         'cache-control': 'no-store',
       });
-      res.end(JSON.stringify({ ...stats, at: new Date().toISOString() }));
+      res.end(
+        JSON.stringify({ ...stats, board, at: new Date().toISOString() }),
+      );
       return;
     }
 
@@ -197,6 +200,18 @@ const server = createServer(async (req, res) => {
 
 server.listen(PORT, '0.0.0.0', () => {
   console.log(`[rougely] listening on http://0.0.0.0:${PORT}`);
+
+  /**
+   * The rank history and the published board are stored in Postgres when
+   * `DATABASE_URL` is set. Without it they fall back to the instance disk,
+   * which the host wipes on every deploy, so the history and the board would
+   * be lost each time. The warning makes that obvious in the logs.
+   */
+  if (!process.env.DATABASE_URL?.trim()) {
+    console.warn(
+      '[rougely] DATABASE_URL is not set. The rank history and the daily board will use the instance disk and will be lost on the next deploy. Add DATABASE_URL to the environment to fix this.',
+    );
+  }
 
   /**
    * Free hosting platforms sleep the service when nobody is using it, so the

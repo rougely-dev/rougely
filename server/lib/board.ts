@@ -10,6 +10,7 @@
  */
 import { buildOpportunities } from './pipeline';
 import { pruneHistory } from './rankHistory';
+import { desc } from 'drizzle-orm';
 import { getDb } from '../db/client';
 import { boardSnapshots } from '../db/schema';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -96,7 +97,8 @@ async function readDatabase(): Promise<BoardSnapshot | null> {
         fetchedAt: boardSnapshots.fetchedAt,
       })
       .from(boardSnapshots)
-      .orderBy(boardSnapshots.fetchedAt)
+      // newest first, so the latest board is the one that is served
+      .orderBy(desc(boardSnapshots.fetchedAt))
       .limit(1);
     const row = rows[0];
     if (!row) return null;
@@ -349,6 +351,28 @@ export async function getBoard(): Promise<{
       refreshing: building,
       cachedAt: snapshot.fetchedAt,
     }),
+  };
+}
+
+/**
+ * Reports where the board is currently stored.
+ *
+ * Used by the status endpoint so it can be confirmed from a phone that the
+ * board survives a deploy: with Postgres configured it says "postgres".
+ */
+export async function boardStorage(): Promise<{
+  storage: 'postgres' | 'disk' | 'memory';
+  items: number;
+  niches: number;
+  fetchedAt: string | null;
+}> {
+  const current = snapshot ?? readDisk() ?? (await readDatabase());
+  const db = getDb();
+  return {
+    storage: db ? 'postgres' : current ? 'disk' : 'memory',
+    items: current?.opportunities.length ?? 0,
+    niches: current?.keywords.length ?? 0,
+    fetchedAt: current?.fetchedAt ?? null,
   };
 }
 
