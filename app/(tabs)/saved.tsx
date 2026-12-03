@@ -8,10 +8,10 @@ import {
   Pressable,
 } from 'react-native';
 import { useRouter } from 'expo-router';
-import { Bookmark, Compass, Trash2 } from 'lucide-react-native';
+import { Bookmark, Compass, RefreshCw, Trash2 } from 'lucide-react-native';
 import { calculateRoi, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
-import { space, palette } from '@/constants/theme';
+import { space } from '@/constants/theme';
 import { OpportunityCard } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
 
@@ -38,6 +38,12 @@ export default function SavedScreen() {
     ? quoted.reduce((s, i) => s + i.roi.roiPct, 0) / quoted.length
     : 0;
   const noQuoteCount = items.length - quoted.length;
+  /**
+   * Saved products are stored by id on the device. If the live catalogue has
+   * moved on since they were saved, the ids no longer resolve to a product,
+   * so the shortlist would silently look empty. This makes that visible.
+   */
+  const missing = saved.length - items.length;
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.bg }}>
@@ -69,7 +75,7 @@ export default function SavedScreen() {
                   <Summary
                     label="Average ROI"
                     value={quoted.length ? `${Math.round(avgRoi)}%` : 'n/a'}
-                    tone={palette.accent}
+                    tone={colors.accentText}
                   />
                   <Summary
                     label="Est. monthly profit"
@@ -82,7 +88,7 @@ export default function SavedScreen() {
                           }`
                         : 'n/a'
                     }
-                    tone={palette.green}
+                    tone={colors.goodText}
                   />
                   <Summary
                     label="Est. monthly revenue"
@@ -93,6 +99,14 @@ export default function SavedScreen() {
                     }`}
                   />
                 </View>
+                {missing > 0 ? (
+                  <Text style={{ color: colors.warnText, fontSize: 12, lineHeight: 18 }}>
+                    {missing} saved{' '}
+                    {missing === 1 ? 'product is' : 'products are'} no longer in
+                    the current live results, so it is left out of the figures
+                    above.
+                  </Text>
+                ) : null}
                 {noQuoteCount > 0 ? (
                   <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
                     {noQuoteCount} saved{' '}
@@ -126,19 +140,39 @@ export default function SavedScreen() {
           ) : null
         }
         ListEmptyComponent={
-          <EmptyState
-            title="Nothing saved yet"
-            icon={<Bookmark size={26} color={palette.accent} />}
-            body="Tap Save on any opportunity card to build a shortlist. Saved products stay on this device, so you can pick up where you left off."
-            action={
-              <Button
-                label="Browse opportunities"
-                variant="outline"
-                icon={<Compass size={14} color={colors.text} />}
-                onPress={() => router.push('/(tabs)')}
-              />
-            }
-          />
+          missing > 0 ? (
+            <EmptyState
+              title="Your shortlist needs a refresh"
+              icon={<RefreshCw size={26} color={colors.accentText} />}
+              body={`${missing} saved ${
+                missing === 1 ? 'product is' : 'products are'
+              } no longer in the current live results, so its figures cannot be shown. Run a fresh search for ${
+                missing === 1 ? 'it' : 'them'
+              } to bring the shortlist back.`}
+              action={
+                <Button
+                  label="Refresh the board"
+                  variant="outline"
+                  icon={<RefreshCw size={14} color={colors.text} />}
+                  onPress={() => router.push('/(tabs)')}
+                />
+              }
+            />
+          ) : (
+            <EmptyState
+              title="Nothing saved yet"
+              icon={<Bookmark size={26} color={colors.accentText} />}
+              body="Tap Save on any opportunity card to build a shortlist. Saved products stay on this device, so you can pick up where you left off."
+              action={
+                <Button
+                  label="Browse opportunities"
+                  variant="outline"
+                  icon={<Compass size={14} color={colors.text} />}
+                  onPress={() => router.push('/(tabs)')}
+                />
+              }
+            />
+          )
         }
         renderItem={({ item, index }) => (
           <View style={isWide ? { flex: 1 } : undefined}>

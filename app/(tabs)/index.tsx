@@ -24,7 +24,7 @@ import { calculateRoi, SortKey, SORT_LABELS, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
 import type { Query } from '@/lib/store';
 import { fetchOpportunities, fetchBoard } from '@/lib/api';
-import { radius, space, palette } from '@/constants/theme';
+import { radius, space } from '@/constants/theme';
 import { OpportunityCard } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
 import { Hero } from '@/components/Hero';
@@ -342,18 +342,18 @@ export default function DiscoverScreen() {
       {
         label: 'WITH A QUOTE',
         value: `${quoted.length}/${scored.length}`,
-        tone: palette.accent,
+        tone: colors.accentText,
       },
       {
         label: 'BEST ROI',
         value: quoted.length ? `${Math.round(best)}%` : 'n/a',
-        tone: palette.gold,
+        tone: colors.warnText,
       },      {
         label: 'UNITS / MONTH',
         value: compactNumber(units),
       },
     ];
-  }, [scored, visible.length, isBoard]);
+  }, [scored, visible.length, isBoard, colors]);
 
   const detectSource = (text: string): Query['source'] => {
     const t = text.trim();
@@ -481,7 +481,7 @@ export default function DiscoverScreen() {
       </View>
 
       {importNote ? (
-        <Text style={{ color: palette.green, fontSize: 12, fontWeight: '600' }}>
+        <Text style={{ color: colors.goodText, fontSize: 12, fontWeight: '600' }}>
           {importNote}
         </Text>
       ) : null}
@@ -539,7 +539,7 @@ export default function DiscoverScreen() {
                   {
                     backgroundColor: filters.category
                       ? colors.surfaceAlt
-                      : palette.accent,
+                      : colors.accentFill,
                   },
                 ]}
               >
@@ -547,7 +547,7 @@ export default function DiscoverScreen() {
                   style={{
                     fontSize: 12,
                     fontWeight: '700',
-                    color: filters.category ? colors.textMuted : '#fff',
+                    color: filters.category ? colors.textMuted : colors.onAccent,
                   }}
                 >
                   All
@@ -562,7 +562,7 @@ export default function DiscoverScreen() {
                     {
                       backgroundColor:
                         filters.category === c
-                          ? palette.accent
+                          ? colors.accentFill
                           : colors.surfaceAlt,
                     },
                   ]}
@@ -571,7 +571,7 @@ export default function DiscoverScreen() {
                     style={{
                       fontSize: 12,
                       fontWeight: '700',
-                      color: filters.category === c ? '#fff' : colors.textMuted,
+                      color: filters.category === c ? colors.onAccent : colors.textMuted,
                     }}
                   >
                     {c}
@@ -590,13 +590,13 @@ export default function DiscoverScreen() {
                 {
                   borderColor: colors.border,
                   backgroundColor: filters.onlyRising
-                    ? palette.accent
+                    ? colors.accentFill
                     : 'transparent',
                 },
               ]}
             >
               {filters.onlyRising ? (
-                <Text style={{ color: '#fff', fontSize: 11, fontWeight: '900' }}>
+                <Text style={{ color: colors.onAccent, fontSize: 11, fontWeight: '900' }}>
                   ✓
                 </Text>
               ) : null}
@@ -611,7 +611,7 @@ export default function DiscoverScreen() {
       {loading ? (
         <Card style={{ gap: space.md }}>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-            <ActivityIndicator color={palette.accent} />
+            <ActivityIndicator color={colors.accentText} />
             <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
               Pulling live Amazon and supplier data…
             </Text>
@@ -635,8 +635,8 @@ export default function DiscoverScreen() {
       ) : null}
 
       {error ? (
-        <Card style={{ gap: space.md, borderColor: palette.red }}>
-          <Text style={{ color: palette.red, fontWeight: '800', fontSize: 15 }}>
+        <Card style={{ gap: space.md, borderColor: colors.badText }}>
+          <Text style={{ color: colors.badText, fontWeight: '800', fontSize: 15 }}>
             Live data request failed
           </Text>
           <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>
@@ -654,11 +654,11 @@ export default function DiscoverScreen() {
       ) : null}
 
       {warnings.length && !boardBuilding ? (
-        <Card style={{ gap: 8, borderColor: palette.amber }}>
+        <Card style={{ gap: 8, borderColor: colors.warnText }}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
             <Text
               style={{
-                color: palette.amber,
+                color: colors.warnText,
                 fontWeight: '700',
                 fontSize: 13,
                 lineHeight: 19,
@@ -674,7 +674,7 @@ export default function DiscoverScreen() {
             >
               <Text
                 style={{
-                  color: palette.accent,
+                  color: colors.accentText,
                   fontWeight: '600',
                   fontSize: 12,
                 }}
@@ -729,12 +729,12 @@ export default function DiscoverScreen() {
             }
             right={
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}>
-                <Radio size={13} color={palette.green} />
+                <Radio size={13} color={colors.goodText} />
                 <Text
                   style={{
                     fontSize: 11,
                     fontWeight: '700',
-                    color: palette.green,
+                    color: colors.goodText,
                   }}
                 >
                   {refreshing ? 'UPDATING' : 'LIVE'}
@@ -800,7 +800,7 @@ export default function DiscoverScreen() {
              */
             <Card style={{ gap: space.md }}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
-                <ActivityIndicator color={palette.accent} />
+                <ActivityIndicator color={colors.accentText} />
                 <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
                   Building today&rsquo;s board…
                 </Text>
@@ -941,7 +941,7 @@ function Stepper({
             styles.fill,
             {
               width: `${Math.max(0, Math.min(1, pct)) * 100}%`,
-              backgroundColor: palette.accent,
+              backgroundColor: colors.accentFill,
             },
           ]}
         />

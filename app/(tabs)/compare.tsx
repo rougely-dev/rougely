@@ -4,7 +4,7 @@ import { Compass, GitCompare, X } from 'lucide-react-native';
 import { useRouter } from 'expo-router';
 import { calculateRoi, money, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
-import { radius, space, palette } from '@/constants/theme';
+import { radius, space } from '@/constants/theme';
 import { RoiBadge, TrendIndicator } from '@/components/OpportunityCard';
 import { Button, Card, EmptyState, SectionTitle } from '@/components/ui';
 
@@ -21,13 +21,29 @@ export default function CompareScreen() {
     [compare, assumptions, catalog],
   );
 
+  /**
+   * Compared products are stored by id on the device. If the live catalogue
+   * has moved on, an id no longer resolves, so the table would quietly shrink.
+   */
+  const missing = compare.length - items.length;
+
   if (!items.length) {
     return (
       <View style={{ flex: 1, backgroundColor: colors.bg, justifyContent: 'center' }}>
         <EmptyState
-          title="Nothing to compare yet"
-            icon={<GitCompare size={26} color={palette.accent} />}
-          body="Tap Compare on up to four opportunity cards and they will line up side by side here, so you can pick the winner on ROI, momentum and cost."
+          title={
+            missing > 0
+              ? 'Your comparison needs a refresh'
+              : 'Nothing to compare yet'
+          }
+          icon={<GitCompare size={26} color={colors.accentText} />}
+          body={
+            missing > 0
+              ? `${missing} compared ${
+                  missing === 1 ? 'product is' : 'products are'
+                } no longer in the current live results, so there is nothing left to line up. Run a fresh search to bring it back.`
+              : 'Tap Compare on up to four opportunity cards and they will line up side by side here, so you can pick the winner on ROI, momentum and cost.'
+          }
           action={
             <Button
               label="Find products"
@@ -69,7 +85,7 @@ export default function CompareScreen() {
     {
       label: 'Profit / unit',
       render: (i) => (
-        <Text style={{ fontWeight: '800', color: palette.green }}>
+        <Text style={{ fontWeight: '800', color: colors.goodText }}>
           {i.product.wholesaleMatched ? money(i.roi.profitPerUnit) : 'n/a'}
         </Text>
       ),
@@ -101,11 +117,11 @@ export default function CompareScreen() {
         i.product.rankChange === 0 ? (
           <Text style={{ fontWeight: '800', color: colors.textMuted }}>No change</Text>
         ) : i.product.rankChange > 0 ? (
-          <Text style={{ fontWeight: '800', color: palette.green }}>
+          <Text style={{ fontWeight: '800', color: colors.goodText }}>
             ▲ {Math.abs(i.product.rankChange)} places
           </Text>
         ) : (
-          <Text style={{ fontWeight: '800', color: palette.red }}>
+          <Text style={{ fontWeight: '800', color: colors.badText }}>
             ▼ {Math.abs(i.product.rankChange)} places
           </Text>
         ),
@@ -130,7 +146,7 @@ export default function CompareScreen() {
     {
       label: 'Est. monthly profit',
       render: (i) => (
-        <Text style={{ fontWeight: '800', color: palette.green }}>
+        <Text style={{ fontWeight: '800', color: colors.goodText }}>
           {i.product.wholesaleMatched ? `$${compactNumber(i.roi.monthlyProfit)}` : 'n/a'}
         </Text>
       ),
@@ -160,6 +176,14 @@ export default function CompareScreen() {
         title={`Comparing ${items.length} product${items.length === 1 ? '' : 's'}`}
         subtitle="All figures recompute from your assumptions tab."
       />
+
+      {missing > 0 ? (
+        <Text style={{ color: colors.warnText, fontSize: 12, lineHeight: 18 }}>
+          {missing} compared{' '}
+          {missing === 1 ? 'product is' : 'products are'} no longer in the
+          current live results, so it is left out of this table.
+        </Text>
+      ) : null}
 
       <Card style={{ padding: 0, overflow: 'hidden' }}>
         <ScrollView horizontal showsHorizontalScrollIndicator={false}>

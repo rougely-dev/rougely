@@ -3,7 +3,7 @@ import { View, Text, StyleSheet, Pressable, TextInput, useWindowDimensions } fro
 import { LinearGradient } from 'expo-linear-gradient';
 import { Sparkles, Search, X } from 'lucide-react-native';
 import { useApp } from '@/lib/store';
-import { radius, space, palette } from '@/constants/theme';
+import { radius, space } from '@/constants/theme';
 import { Logo } from '@/components/Logo';
 
 export type HeroStat = {
@@ -67,8 +67,8 @@ export function Hero({
               Rougely
             </Text>
             {badge ? (
-              <View style={[styles.badge, { backgroundColor: palette.accent }]}>
-                <Text style={styles.badgeText}>{badge}</Text>
+              <View style={[styles.badge, { backgroundColor: colors.accentFill }]}>
+                <Text style={[styles.badgeText, { color: colors.onAccent }]}>{badge}</Text>
               </View>
             ) : null}
           </View>
@@ -81,7 +81,7 @@ export function Hero({
 
       <View style={{ gap: space.sm }}>
         <View style={styles.titleRow}>
-          <Sparkles size={width < 560 ? 19 : 22} color={palette.accent} />
+          <Sparkles size={width < 560 ? 19 : 22} color={colors.accentText} />
           <Text
             style={[
               styles.title,
@@ -195,7 +195,6 @@ const styles = StyleSheet.create({
     borderRadius: radius.pill,
   },
   badgeText: {
-    color: '#fff',
     fontSize: 10,
     fontWeight: '900',
     letterSpacing: 0.8,

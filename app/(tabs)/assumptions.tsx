@@ -10,7 +10,7 @@ import {
 } from 'react-native';
 import { RotateCcw, Moon, Sun, Info } from 'lucide-react-native';
 import { useApp } from '@/lib/store';
-import { space, radius, palette } from '@/constants/theme';
+import { space, radius } from '@/constants/theme';
 import { Card, Button, SectionTitle, Pill } from '@/components/ui';
 
 export default function AssumptionsScreen() {
@@ -54,7 +54,7 @@ export default function AssumptionsScreen() {
           <Switch
             value={mode === 'dark'}
             onValueChange={toggleTheme}
-            trackColor={{ true: palette.accent, false: colors.border }}
+            trackColor={{ true: colors.accentFill, false: colors.border }}
           />
         </View>
       </Card>
@@ -121,7 +121,7 @@ export default function AssumptionsScreen() {
           <Switch
             value={assumptions.useFba}
             onValueChange={(v) => setAssumptions({ useFba: v })}
-            trackColor={{ true: palette.accent, false: colors.border }}
+            trackColor={{ true: colors.accentFill, false: colors.border }}
           />
         </View>
         <Text style={{ color: colors.textMuted, fontSize: 12, lineHeight: 18 }}>
@@ -186,7 +186,7 @@ export default function AssumptionsScreen() {
           <Switch
             value={filters.onlyRising}
             onValueChange={(v) => setFilters({ onlyRising: v })}
-            trackColor={{ true: palette.accent, false: colors.border }}
+            trackColor={{ true: colors.accentFill, false: colors.border }}
           />
         </View>
       </Card>
@@ -202,7 +202,7 @@ export default function AssumptionsScreen() {
         <View style={{ flexDirection: 'row', gap: 6, flexWrap: 'wrap' }}>
           <Pill label="Gold ≥ 100%" tone="warn" />
           <Pill label="Silver ≥ 60%" tone="neutral" />
-          <Pill label="Bronze ≥ 30%" tone="warn" />
+          <Pill label="Bronze ≥ 30%" tone="bronze" />
         </View>
         <View style={{ flexDirection: 'row', gap: 8, marginTop: 4 }}>
           <Info size={15} color={colors.textMuted} />

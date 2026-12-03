@@ -23,7 +23,7 @@ import {
 import { calculateRoi, money, compactNumber } from '@/lib/roi';
 import { momentumLabel } from '@/data/products';
 import { useApp } from '@/lib/store';
-import { radius, space, palette } from '@/constants/theme';
+import { radius, space } from '@/constants/theme';
 import { RoiBadge } from '@/components/OpportunityCard';
 import { Card, Pill, SectionTitle, Button } from '@/components/ui';
 
@@ -59,7 +59,7 @@ export default function ProductDetailScreen() {
           first, or go back and pick a product from the results.
         </Text>
         <Pressable onPress={() => router.back()} style={{ marginTop: 12 }}>
-          <Text style={{ color: palette.accent, fontWeight: '700' }}>Go back</Text>
+          <Text style={{ color: colors.accentText, fontWeight: '700' }}>Go back</Text>
         </Pressable>
       </View>
     );
@@ -109,8 +109,8 @@ export default function ProductDetailScreen() {
         !hasQuote
           ? colors.textMuted
           : roi.profitPerUnit >= 0
-            ? palette.green
-            : palette.red,
+            ? colors.goodText
+            : colors.badText,
     },
   ];
 
@@ -264,11 +264,11 @@ export default function ProductDetailScreen() {
           </View>
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
             {product.salesGrowth > 5 ? (
-              <TrendingUp size={18} color={palette.green} />
+              <TrendingUp size={18} color={colors.goodText} />
             ) : product.salesGrowth < -5 ? (
-              <TrendingDown size={18} color={palette.red} />
+              <TrendingDown size={18} color={colors.badText} />
             ) : (
-              <Minus size={18} color={palette.amber} />
+              <Minus size={18} color={colors.warnText} />
             )}
             <Text style={{ color: colors.text, fontSize: 13, fontWeight: '600', flex: 1 }}>
               {product.trendBasis === 'peer-relative'
@@ -317,7 +317,7 @@ export default function ProductDetailScreen() {
             </View>
           ))}
           {thinMargin ? (
-            <Text style={{ color: palette.amber, fontSize: 12, fontWeight: '700' }}>
+            <Text style={{ color: colors.warnText, fontSize: 12, fontWeight: '700' }}>
               Net margin {Math.round(roi.marginPct)}% is below your target of{' '}
               {assumptions.targetMarginPct}%.
             </Text>
@@ -403,10 +403,10 @@ export default function ProductDetailScreen() {
                 onPress={() => Linking.openURL(product.supplierSearchUrl)}
               />
               <Button
-                label="Search Alibaba / 1688"
+                label="View on Amazon"
                 variant="outline"
                 icon={<ExternalLink size={14} color={colors.text} />}
-                onPress={() => Linking.openURL(product.supplierSearchUrl)}
+                onPress={() => Linking.openURL(product.amazonUrl)}
               />
             </View>
           </>

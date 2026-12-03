@@ -1,23 +1,32 @@
 import { Link, Stack } from 'expo-router';
 import { StyleSheet, Text, View } from 'react-native';
 import { Compass } from 'lucide-react-native';
-import { palette } from '@/constants/theme';
+import { useApp } from '@/lib/store';
 
 export default function NotFoundScreen() {
+  const { colors } = useApp();
   return (
     <>
       <Stack.Screen options={{ title: 'Not found' }} />
-      <View style={styles.container}>
-        <View style={styles.icon}>
-          <Compass size={30} color={palette.accent} />
+      <View
+        style={[styles.container, { backgroundColor: colors.bg }]}
+      >
+        <View
+          style={[styles.icon, { backgroundColor: colors.surfaceAlt }]}
+        >
+          <Compass size={30} color={colors.accentText} />
         </View>
-        <Text style={styles.text}>This page does not exist.</Text>
-        <Text style={styles.sub}>
+        <Text style={[styles.text, { color: colors.text }]}>
+          This page does not exist.
+        </Text>
+        <Text style={[styles.sub, { color: colors.textMuted }]}>
           The product may have been removed from the catalogue, or the link is
           incomplete.
         </Text>
         <Link href="/" style={styles.link}>
-          <Text style={styles.linkText}>Back to Rougely</Text>
+          <Text style={[styles.linkText, { color: colors.accentText }]}>
+            Back to Rougely
+          </Text>
         </Link>
       </View>
     </>
@@ -30,19 +39,17 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     padding: 20,
-    backgroundColor: '#050d0b',
     gap: 8,
   },
   icon: {
     width: 64,
     height: 64,
     borderRadius: 32,
-    backgroundColor: '#132320',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  text: { fontSize: 20, fontWeight: '800', color: '#e8f3ef' },
-  sub: { fontSize: 13, color: '#8aa8a0', textAlign: 'center', maxWidth: 320 },
+  text: { fontSize: 20, fontWeight: '800' },
+  sub: { fontSize: 13, textAlign: 'center', maxWidth: 320 },
   link: { marginTop: 16, paddingVertical: 12 },
-  linkText: { color: palette.accent, fontWeight: '800', fontSize: 14 },
+  linkText: { fontWeight: '800', fontSize: 14 },
 });

@@ -10,7 +10,7 @@ import {
   Sun,
 } from 'lucide-react-native';
 import { useApp } from '@/lib/store';
-import { palette, radius } from '@/constants/theme';
+import { radius } from '@/constants/theme';
 
 export default function TabLayout() {
   const { colors, mode, toggleTheme } = useApp();
@@ -28,7 +28,7 @@ export default function TabLayout() {
           height: 62,
           paddingTop: 6,
         },
-        tabBarActiveTintColor: palette.accent,
+        tabBarActiveTintColor: colors.accentText,
         tabBarInactiveTintColor: colors.textMuted,
         tabBarLabelStyle: { fontSize: 11, fontWeight: '700' },
         sceneStyle: { backgroundColor: colors.bg },

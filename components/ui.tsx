@@ -7,7 +7,7 @@ import {
   Pressable,
 } from 'react-native';
 import { useApp } from '@/lib/store';
-import { radius, space, palette } from '@/constants/theme';
+import { radius, space, type } from '@/constants/theme';
 import { Compass } from 'lucide-react-native';
 
 export function Card({
@@ -62,16 +62,17 @@ export function Pill({
   icon,
 }: {
   label: string;
-  tone?: 'neutral' | 'good' | 'warn' | 'bad' | 'accent';
+  tone?: 'neutral' | 'good' | 'warn' | 'bad' | 'accent' | 'bronze';
   icon?: React.ReactNode;
 }) {
   const { colors } = useApp();
   const map = {
     neutral: { bg: colors.surfaceAlt, fg: colors.textMuted },
-    good: { bg: colors.isDark ? '#12351f' : '#dcfce7', fg: palette.green },
-    warn: { bg: colors.isDark ? '#3a2c0c' : '#fef3c7', fg: '#b45309' },
-    bad: { bg: colors.isDark ? '#3b1418' : '#fee2e2', fg: palette.red },
-    accent: { bg: colors.isDark ? '#0c3328' : '#dcf5ec', fg: palette.accent },
+    good: { bg: colors.isDark ? '#12351f' : '#dcfce7', fg: colors.goodText },
+    warn: { bg: colors.isDark ? '#3a2c0c' : '#fef3c7', fg: colors.warnText },
+    bad: { bg: colors.isDark ? '#3b1418' : '#fee2e2', fg: colors.badText },
+    accent: { bg: colors.isDark ? '#0c3328' : '#dcf5ec', fg: colors.accentText },
+    bronze: { bg: colors.isDark ? '#3a2213' : '#f8ece1', fg: colors.bronzeText },
   } as const;
   const c = map[tone];
   return (
@@ -100,12 +101,16 @@ export function Button({
   const { colors } = useApp();
   const bg =
     variant === 'primary'
-      ? palette.accentDark
+      ? colors.accentFill
       : variant === 'outline'
         ? 'transparent'
         : colors.surfaceAlt;
   const fg =
-    variant === 'primary' ? '#ffffff' : variant === 'outline' ? colors.text : colors.textMuted;
+    variant === 'primary'
+      ? colors.onAccent
+      : variant === 'outline'
+        ? colors.text
+        : colors.textMuted;
   return (
     <Pressable
       onPress={disabled ? undefined : onPress}
@@ -121,7 +126,9 @@ export function Button({
       ]}
     >
       {icon}
-      <Text style={{ color: fg, fontSize: 14, fontWeight: '700' }}>{label}</Text>
+      <Text style={{ color: fg, ...type.bodyStrong, fontWeight: '700' }}>
+        {label}
+      </Text>
     </Pressable>
   );
 }
@@ -143,7 +150,7 @@ export function EmptyState({
       <View
         style={[styles.emptyIcon, { backgroundColor: colors.surfaceAlt }]}
       >
-        {icon ?? <Compass size={26} color={palette.accent} />}
+        {icon ?? <Compass size={26} color={colors.accentText} />}
       </View>
       <Text style={[styles.emptyTitle, { color: colors.text }]}>{title}</Text>
       <Text style={[styles.emptyBody, { color: colors.textMuted }]}>{body}</Text>
@@ -189,8 +196,8 @@ const styles = StyleSheet.create({
     gap: space.md,
     marginBottom: space.md,
   },
-  sectionTitle: { fontSize: 17, fontWeight: '700' },
-  sectionSub: { fontSize: 13, marginTop: 2 },
+  sectionTitle: type.section,
+  sectionSub: { ...type.small, marginTop: 2 },
   pill: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -199,7 +206,7 @@ const styles = StyleSheet.create({
     paddingVertical: 4,
     borderRadius: radius.pill,
   },
-  pillText: { fontSize: 11, fontWeight: '700', letterSpacing: 0.2 },
+  pillText: { ...type.label, letterSpacing: 0.2 },
   button: {
     flexDirection: 'row',
     alignItems: 'center',
@@ -220,9 +227,9 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 6,
   },
-  emptyTitle: { fontSize: 17, fontWeight: '700', textAlign: 'center' },
-  emptyBody: { fontSize: 13, textAlign: 'center', lineHeight: 19, maxWidth: 380 },
+  emptyTitle: { ...type.section, textAlign: 'center' },
+  emptyBody: { ...type.small, textAlign: 'center', maxWidth: 380 },
   stat: { gap: 2 },
-  statLabel: { fontSize: 11, fontWeight: '600', letterSpacing: 0.4 },
-  statValue: { fontSize: 15, fontWeight: '700' },
+  statLabel: { ...type.label, fontWeight: '600', letterSpacing: 0.4 },
+  statValue: { ...type.bodyStrong, fontWeight: '700' },
 });

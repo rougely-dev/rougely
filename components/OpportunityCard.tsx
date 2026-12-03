@@ -20,7 +20,7 @@ import {
 import { Product, momentumLabel } from '@/data/products';
 import { RoiResult, money, compactNumber } from '@/lib/roi';
 import { useApp } from '@/lib/store';
-import { radius, space, palette } from '@/constants/theme';
+import { radius, space, palette, type } from '@/constants/theme';
 import { Pill } from '@/components/ui';
 
 export function RoiBadge({
@@ -54,7 +54,7 @@ export function RoiBadge({
         : roi >= 30
           ? {
               bg: colors.isDark ? '#3a2213' : '#f8ece1',
-              fg: colors.isDark ? '#e0a172' : '#9a5b2c',
+              fg: colors.bronzeText,
               label: 'BRONZE',
             }
           : {
@@ -93,8 +93,13 @@ export function TrendIndicator({
   growth: number;
   size?: number;
 }) {
+  const { colors } = useApp();
   const color =
-    growth > 5 ? palette.green : growth < -5 ? palette.red : palette.amber;
+    growth > 5
+      ? colors.goodText
+      : growth < -5
+        ? colors.badText
+        : colors.warnText;
   const Icon = growth > 5 ? TrendingUp : growth < -5 ? TrendingDown : Minus;
   return (
     <View style={{ flexDirection: 'row', alignItems: 'center', gap: 3 }}>
@@ -281,7 +286,7 @@ export function OpportunityCard({
           <Metric
             label="Profit / unit"
             value={product.wholesaleMatched ? money(roi.profitPerUnit) : 'n/a'}
-            tone={palette.green}
+            tone={colors.goodText}
           />
           <Metric
             label="Units / mo"
@@ -305,13 +310,13 @@ export function OpportunityCard({
             style={[styles.action, { borderColor: colors.border }]}
           >
             {isSaved ? (
-              <BookmarkCheck size={14} color={palette.accent} />
+              <BookmarkCheck size={14} color={colors.accentText} />
             ) : (
               <Bookmark size={14} color={colors.textMuted} />
             )}
             <Text
               style={{
-                color: isSaved ? palette.accent : colors.textMuted,
+                color: isSaved ? colors.accentText : colors.textMuted,
                 fontSize: 12,
                 fontWeight: '700',
               }}
@@ -324,16 +329,16 @@ export function OpportunityCard({
             onPress={() => toggleCompare(product.id)}
             style={[
               styles.action,
-              { borderColor: isCompared ? palette.accent : colors.border },
+              { borderColor: isCompared ? colors.accentText : colors.border },
             ]}
           >
             <GitCompare
               size={14}
-              color={isCompared ? palette.accent : colors.textMuted}
+              color={isCompared ? colors.accentText : colors.textMuted}
             />
             <Text
               style={{
-                color: isCompared ? palette.accent : colors.textMuted,
+                color: isCompared ? colors.accentText : colors.textMuted,
                 fontSize: 12,
                 fontWeight: '700',
               }}
@@ -404,11 +409,11 @@ const styles = StyleSheet.create({
   rankText: { fontSize: 12, fontWeight: '900', color: '#0f172a' },
   image: { width: 92, height: 92, borderRadius: radius.md, backgroundColor: '#d7e7e0' },
   imagePlaceholder: { backgroundColor: '#cbd5e1' },
-  title: { fontSize: 16, fontWeight: '800', lineHeight: 22 },
+  title: { ...type.section, fontWeight: '800' },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-  meta: { fontSize: 12, flexShrink: 1 },
-  supplierLabel: { fontSize: 10, fontWeight: '800', letterSpacing: 0.5 },
-  supplierText: { fontSize: 13, lineHeight: 18, fontWeight: '600' },
+  meta: { ...type.caption, flexShrink: 1 },
+  supplierLabel: { ...type.overline, fontWeight: '800' },
+  supplierText: { ...type.small, fontWeight: '600' },
   pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   metrics: { gap: space.md },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
@@ -428,6 +433,6 @@ const styles = StyleSheet.create({
     paddingVertical: 6,
     alignItems: 'center',
   },
-  roiText: { fontSize: 16, fontWeight: '900' },
+  roiText: { ...type.bodyStrong, fontWeight: '900' },
   roiLabel: { fontSize: 9, fontWeight: '800', letterSpacing: 1.2 },
 });
