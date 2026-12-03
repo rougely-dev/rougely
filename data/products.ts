@@ -6,6 +6,8 @@ export type Momentum = 'Rising' | 'Stable' | 'Falling';
 export type Product = {
   id: string;
   asin: string;
+  /** the keyword this listing was found under */
+  niche: string;
   title: string;
   brand: string;
   category: string;

@@ -10,6 +10,8 @@
  */
 import { buildOpportunities } from './pipeline';
 import { pruneHistory } from './rankHistory';
+import { getDb } from '../db/client';
+import { boardSnapshots } from '../db/schema';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
@@ -76,6 +78,52 @@ function writeDisk(value: BoardSnapshot) {
 }
 
 /**
+ * Reads the last published board from Postgres.
+ *
+ * Render wipes the instance disk on every deploy, so without this the site
+ * would come back empty and stay empty until the board had been scraped from
+ * scratch again. The stored board is real live data that was collected a few
+ * hours ago, so serving it immediately and rebuilding in the background is
+ * both faster and more honest than showing an empty page.
+ */
+async function readDatabase(): Promise<BoardSnapshot | null> {
+  const db = getDb();
+  if (!db) return null;
+  try {
+    const rows = await db
+      .select({
+        payload: boardSnapshots.payload,
+        fetchedAt: boardSnapshots.fetchedAt,
+      })
+      .from(boardSnapshots)
+      .orderBy(boardSnapshots.fetchedAt)
+      .limit(1);
+    const row = rows[0];
+    if (!row) return null;
+    const payload = row.payload as BoardSnapshot | null;
+    if (!payload || !Array.isArray(payload.opportunities)) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+/** Publishes the board to Postgres, replacing the previous one. */
+async function writeDatabase(value: BoardSnapshot) {
+  const db = getDb();
+  if (!db) return;
+  try {
+    await db.delete(boardSnapshots);
+    await db.insert(boardSnapshots).values({
+      payload: value,
+      fetchedAt: new Date(value.fetchedAt),
+    });
+  } catch {
+    /** The disk copy still holds the board if this fails. */
+  }
+}
+
+/**
  * Merges newly scraped listings into the board.
  *
  * Listings are keyed by ASIN, because the same product can show up under
@@ -122,12 +170,45 @@ async function build() {
   let totalResults = 0;
   let offerCount = 0;
   const errors: string[] = [];
+  /**
+   * The board that is published right now. It stays on screen while the
+   * rebuild runs, so a refresh never empties the page, and the fresh listings
+   * replace it one niche at a time. On a cold start the board is loaded from
+   * disk or Postgres first, so the niches that cannot be refreshed right now
+   * keep the listings they had.
+   */
+  const previous = snapshot ?? readDisk() ?? (await readDatabase());
+  /**
+   * The niches that were refreshed successfully on this pass. A niche that
+   * could not be refreshed keeps the listings it had on the previous board,
+   * instead of the whole niche disappearing because of a rate limit.
+   */
+  const refreshed = new Set<string>();
+  /**
+   * Listings that came from the generic Best Sellers fallback. Every niche
+   * falls back to the same list, so these are only published when nothing
+   * else could be scraped at all.
+   */
+  const fallback = new Map<string, BoardOpportunity>();
   try {
     for (const keyword of BOARD_KEYWORDS) {
       try {
         const result = await buildOpportunities(keyword, { limit: PER_KEYWORD });
-        collected = merge(collected, result.opportunities);
-        keywords.push(keyword);
+        /**
+         * When the keyword search failed, the results came from the generic
+         * Best Sellers list, which is the same for every niche. Publishing
+         * them would replace the whole board with one niche's worth of
+         * listings, so they are held back unless there is nothing else.
+         */
+        if (!result.degraded) {
+          collected = merge(collected, result.opportunities);
+          keywords.push(keyword);
+          refreshed.add(keyword);
+        } else {
+          for (const item of result.opportunities) {
+            if (!fallback.has(item.id)) fallback.set(item.id, item);
+          }
+        }
         totalResults += result.totalSearchResults ?? 0;
         offerCount += result.wholesaleOfferCount;
         errors.push(...result.errors);
@@ -140,8 +221,18 @@ async function build() {
       }
 
       snapshot = {
-        opportunities: collected,
-        keywords: [...keywords],
+        /**
+         * The previously published listings are kept until the whole rebuild
+         * is finished, so the page never goes blank while the new data is
+         * being collected.
+         */
+        opportunities: merge(previous?.opportunities ?? [], collected),
+        keywords: Array.from(
+          new Set([
+            ...(previous?.keywords ?? []),
+            ...keywords,
+          ]),
+        ),
         totalSearchResults: totalResults,
         wholesaleOfferCount: offerCount,
         errors: errors.slice(-8),
@@ -149,11 +240,41 @@ async function build() {
         partial: true,
       };
       writeDisk(snapshot);
+      void writeDatabase(snapshot);
     }
 
     if (snapshot) {
-      snapshot = { ...snapshot, partial: false };
+      /**
+       * The niches that could not be refreshed keep the listings they had on
+       * the previous board, so a rate limit on one niche never empties the
+       * list. Everything else is exactly what was found this time.
+       */
+      const carriedOver = (previous?.opportunities ?? []).filter(
+        (item) => !item.niche || !refreshed.has(item.niche),
+      );
+      const finalList = merge(carriedOver, collected);
+      /**
+       * The niches shown are the ones that were refreshed plus the ones that
+       * were carried over, so the count on the page matches the list.
+       */
+      const carriedNiches = carriedOver
+        .map((item) => item.niche)
+        .filter((niche): niche is string => Boolean(niche));
+      const allNiches = Array.from(
+        new Set([...carriedNiches, ...keywords]),
+      ).filter((niche) => Boolean(niche));
+      snapshot = {
+        ...snapshot,
+        opportunities: finalList.length ? finalList : [...fallback.values()],
+        /**
+         * When nothing could be scraped, the board is showing the generic
+         * fallback, which is not really a set of niches.
+         */
+        keywords: finalList.length ? allNiches : [],
+        partial: false,
+      };
       writeDisk(snapshot);
+      await writeDatabase(snapshot);
     }
 
     /**
@@ -177,7 +298,14 @@ export async function getBoard(): Promise<{
   status: number;
   body: string;
 }> {
-  if (!snapshot) snapshot = readDisk();
+  /**
+   * The board is loaded from disk, and from Postgres when the disk was wiped
+   * by a deploy. That way the list is on screen straight away instead of the
+   * page sitting empty for the minutes a full rebuild takes.
+   */
+  if (!snapshot) {
+    snapshot = readDisk() ?? (await readDatabase());
+  }
 
   const age = snapshot ? Date.now() - Date.parse(snapshot.fetchedAt) : Infinity;
   const needsRebuild = age > TTL_MS || building;
@@ -208,6 +336,7 @@ export async function getBoard(): Promise<{
           'The daily board is still being built. Live Amazon and supplier data arrives in a moment.',
         ],
         refreshing: true,
+        building: true,
       }),
     };
   }

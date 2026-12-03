@@ -38,6 +38,8 @@ export type BoardResponse = OpportunityResponse & {
   /** true while more keywords are still being added to the board */
   partial?: boolean;
   refreshing?: boolean;
+  /** true when the board is empty because it is still being built */
+  building?: boolean;
 };
 
 export async function fetchBoard(signal?: AbortSignal): Promise<BoardResponse> {

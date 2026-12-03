@@ -1,6 +1,7 @@
 import {
   index,
   integer,
+  jsonb,
   serial,
   text,
   timestamp,
@@ -34,3 +35,21 @@ export const rankSnapshots = pgTable(
 
 export type RankSnapshotRow = typeof rankSnapshots.$inferSelect;
 export type RankSnapshotInsert = typeof rankSnapshots.$inferInsert;
+
+/**
+ * The published daily board.
+ *
+ * Render wipes the instance disk on every deploy, which would leave the site
+ * empty until the board had been scraped again from scratch. Keeping the last
+ * published board in Postgres means the list is there the moment the site
+ * comes back, and the rebuild happens in the background.
+ */
+export const boardSnapshots = pgTable('board_snapshots', {
+  id: serial('id').primaryKey(),
+  /** the serialised board, including every opportunity on it */
+  payload: jsonb('payload').notNull(),
+  /** when the board was published */
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+});
+
+export type BoardSnapshotRow = typeof boardSnapshots.$inferSelect;

@@ -71,6 +71,12 @@ export default function DiscoverScreen() {
   /** true when the landing page shows the daily board rather than a search */
   const [isBoard, setIsBoard] = useState(true);
   const [boardKeywords, setBoardKeywords] = useState<string[]>([]);
+  /**
+   * True while the server is putting the daily board together and there is
+   * nothing to show yet. Without it the page looks broken, because an empty
+   * list and a page that has not loaded look exactly the same.
+   */
+  const [boardBuilding, setBoardBuilding] = useState(false);
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [totalResults, setTotalResults] = useState<number | null>(null);
   const [wholesaleCount, setWholesaleCount] = useState(0);
@@ -84,6 +90,11 @@ export default function DiscoverScreen() {
    */
   const summaryText = useMemo(() => {
     if (!warnings.length) return '';
+    /**
+     * While the board is still being built there is nothing to warn about
+     * yet, because the list is empty rather than incomplete.
+     */
+    if (boardBuilding) return '';
     const throttled = warnings.filter((w) =>
       /rate-limit|Blocked by Amazon|temporarily rate-limited/i.test(w),
     ).length;
@@ -94,7 +105,7 @@ export default function DiscoverScreen() {
       return `Some of the tracked niches could not be refreshed on this pass. The ${scored.length} picks below still use real live data, and the board refreshes again shortly.`;
     }
     return `${warnings.length} live field${warnings.length === 1 ? '' : 's'} could not be refreshed. The opportunities below still use real data.`;
-  }, [warnings, scored.length, isBoard]);
+  }, [warnings, scored.length, isBoard, boardBuilding]);
 
   const runSearch = useCallback(
     async (text: string, source: string) => {
@@ -190,6 +201,19 @@ export default function DiscoverScreen() {
         setBoardKeywords(response.keywords ?? []);
         setIsBoard(true);
         /**
+         * When the server has nothing to show yet, the board is still being
+         * built from live scrapes. The page says so instead of showing an
+         * empty list, and keeps checking until the first niche lands.
+         */
+        const empty = next.length === 0;
+        setBoardBuilding(empty && Boolean(response.building ?? response.partial));
+        if (empty && (response.building ?? response.partial)) {
+          setTimeout(() => {
+            lastRequested.current = '';
+            void loadBoard();
+          }, 8000);
+        }
+        /**
          * The board publishes itself keyword by keyword, so a later request
          * picks up the niches that were still being scraped.
          */
@@ -197,7 +221,7 @@ export default function DiscoverScreen() {
           setTimeout(() => {
             lastRequested.current = '';
             void loadBoard();
-          }, 30000);
+          }, 15000);
         }
       } catch (e) {
         if (id !== requestId.current) return;
@@ -629,7 +653,7 @@ export default function DiscoverScreen() {
         </Card>
       ) : null}
 
-      {warnings.length ? (
+      {warnings.length && !boardBuilding ? (
         <Card style={{ gap: 8, borderColor: palette.amber }}>
           <View style={{ flexDirection: 'row', alignItems: 'flex-start', gap: 8 }}>
             <Text
@@ -768,7 +792,37 @@ export default function DiscoverScreen() {
         }}
         ListHeaderComponent={renderHeader}
         ListEmptyComponent={
-          loading || error ? null : scored.length ? (
+          loading || error ? null : boardBuilding ? (
+            /**
+             * The board is being built from live scrapes. Showing an empty
+             * list here would look like the site had nothing, so it says what
+             * is happening instead.
+             */
+            <Card style={{ gap: space.md }}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                <ActivityIndicator color={palette.accent} />
+                <Text style={{ color: colors.text, fontWeight: '700', fontSize: 14 }}>
+                  Building today&rsquo;s board…
+                </Text>
+              </View>
+              <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>
+                The list is built from live Amazon pages and live supplier
+                quotes, which takes a minute or two. It appears as soon as the
+                first niche has been scraped, and keeps filling up after that.
+              </Text>
+              <View style={{ gap: space.sm }}>
+                {[0, 1, 2].map((i) => (
+                  <View
+                    key={i}
+                    style={[
+                      styles.skeleton,
+                      { backgroundColor: colors.surfaceAlt },
+                    ]}
+                  />
+                ))}
+              </View>
+            </Card>
+          ) : scored.length ? (
             <EmptyState
               title="No products match these filters"
               body="Loosen the minimum ROI or competition threshold, or try a different keyword."

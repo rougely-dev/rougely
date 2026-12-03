@@ -26,6 +26,8 @@ export type Competition = 'Low' | 'Medium' | 'High';
 export type LiveOpportunity = {
   id: string;
   asin: string;
+  /** the keyword this listing was found under */
+  niche: string;
   title: string;
   brand: string;
   category: string;
@@ -76,6 +78,13 @@ export type PipelineResult = {
   wholesaleOfferCount: number;
   errors: string[];
   fetchedAt: string;
+  /**
+   * True when the real keyword search failed and the results came from the
+   * generic Best Sellers list instead. Those listings are not really from
+   * this niche, so a board that mixes niches must not treat them as a
+   * refreshed niche.
+   */
+  degraded: boolean;
 };
 
 /** Amazon's published BSR-to-sales curve, used when "bought in past month" is absent. */
@@ -469,6 +478,12 @@ export async function buildOpportunities(
 
   let hits: AmazonSearchHit[] = [];
   let totalResults: number | null = null;
+  /**
+   * True when the keyword search failed and the results came from the generic
+   * Best Sellers list instead. Every keyword falls back to the same list, so
+   * these results are not really about this niche.
+   */
+  let degraded = false;
 
   if (options.asins?.length) {
     const results = await Promise.all(
@@ -522,11 +537,13 @@ export async function buildOpportunities(
       });
       if (relevant.length) {
         hits = relevant;
+        degraded = true;
         errors.push(
           'Amazon search was unavailable, so these Best Sellers listings matching your keyword are shown instead.',
         );
       } else {
         hits = [];
+        degraded = true;
         errors.push(
           'Amazon search is temporarily unavailable and no matching Best Sellers listing was found. Please try again in a moment.',
         );
@@ -813,6 +830,7 @@ export async function buildOpportunities(
     opportunities.push({
       id: hit.asin,
       asin: hit.asin,
+      niche: keyword,
       title: detail?.title || hit.title,
       brand: detail?.brand || guessBrand(detail?.title || hit.title),
       category: cleanCategory(detail?.bsrCategory, 'Marketplace'),
@@ -886,6 +904,7 @@ export async function buildOpportunities(
     wholesaleOfferCount: wholesaleOffers.length,
     errors,
     fetchedAt,
+    degraded,
   };
 }
 
