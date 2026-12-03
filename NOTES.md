@@ -154,10 +154,19 @@ Done:
   report how many entries are missing and offer a refresh, instead of
   pretending nothing was saved.
 
+- **Product detail screen** uses the same type scale, and a product that is
+  no longer in the live results now shows a proper empty state with a way
+  back to the board, instead of a paragraph and a bare link.
+- **The server says when the database is missing.** On start it logs a
+  warning if `DATABASE_URL` is not set, and `GET /api/history` now reports
+  the board storage too, so the fix can be confirmed from a phone:
+
+  ```json
+  {"storage":"postgres","board":{"storage":"postgres","items":60,"niches":5}}
+  ```
+
 Still worth doing:
 
-- Typography polish on the product detail screen.
-- A dedicated loading state on the product detail screen.
 - The Compare table is a horizontal scroll on a phone; a stacked layout
   would read better.
 
