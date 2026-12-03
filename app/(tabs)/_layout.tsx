@@ -1,6 +1,6 @@
 import React from 'react';
 import { Tabs } from 'expo-router';
-import { View, Pressable, Text, StyleSheet } from 'react-native';
+import { Pressable, StyleSheet } from 'react-native';
 import {
   Compass,
   Bookmark,
@@ -11,13 +11,6 @@ import {
 } from 'lucide-react-native';
 import { useApp } from '@/lib/store';
 import { palette, radius } from '@/constants/theme';
-import { Logo } from '@/components/Logo';
-
-function BrandHeader() {
-  return (
-    <Logo style={styles.brandMark} accessibilityLabel="Rougely" />
-  );
-}
 
 export default function TabLayout() {
   const { colors, mode, toggleTheme } = useApp();
@@ -45,7 +38,12 @@ export default function TabLayout() {
         name="index"
         options={{
           title: 'Discover',
-          headerTitle: () => <BrandHeader />,
+          /**
+           * The Discover screen shows the logo and the brand name inside the
+           * hero, so the tab header was just an empty bar with a logo in the
+           * corner. It is hidden so the page starts with the content.
+           */
+          headerShown: false,
           tabBarIcon: ({ color, size }) => <Compass color={color} size={size} />,
         }}
       />
@@ -93,5 +91,4 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  brandMark: { width: 34, height: 34 },
 });
