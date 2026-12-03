@@ -35,6 +35,38 @@ one you are happy to sign up for.
 | **Koyeb** | One free web service | Sleeps after 1 hour idle | `koyeb.yaml` is included. |
 | **Oracle Cloud** | Always-free VM | Always up | Most generous, but the signup needs a card. |
 
+## One thing to add on Render (do this from your phone)
+
+Render wipes the instance disk on every deploy. The rank history and the
+published board are therefore stored in Postgres, and that only happens when
+`DATABASE_URL` is set in the service environment.
+
+1. Open [dashboard.render.com](https://dashboard.render.com) on your phone and
+   tap the **rougely** service.
+2. **Environment** → **Add Environment Variable**.
+   - Key: `DATABASE_URL`
+   - Value: the Neon connection string, copied from the Neon console. It
+     starts with `postgresql://` and ends with `?sslmode=require`.
+3. Tap **Save**, then **Manual Deploy** → **Deploy latest commit**.
+
+Check it worked by opening this in the phone browser:
+
+```
+https://rougely.onrender.com/api/history
+```
+
+It should read:
+
+```json
+{"storage":"postgres","asins":…,"snapshots":…,"board":{"storage":"postgres",…}}
+```
+
+If it still says `"storage":"file"`, the environment variable was not saved or
+the service has not been redeployed yet. The server also prints a warning in
+its logs when `DATABASE_URL` is missing, so check the **Logs** tab.
+
+Do not paste the connection string into a chat window. It is a password.
+
 ## Doing it from a phone (no laptop)
 
 1. In the GitHub mobile app or on github.com, tap **New repository**. Name it
@@ -106,7 +138,9 @@ docker run -p 8080:8080 rougely
   opens it.
 - **Ephemeral disk.** The live data cache is written to `.data/scrape-cache`.
   On a free tier that folder is wiped when the service restarts, which only
-  means the next search scrapes Amazon again from scratch.
+  means the next search scrapes Amazon again from scratch. The rank history
+  and the published board are kept in Postgres instead, so they survive a
+  deploy — see the section above on setting `DATABASE_URL`.
 - **One machine at a time.** Do not run the separate `server/scraper.ts`
   process in production. The production server scrapes Amazon itself.
 
