@@ -1,7 +1,53 @@
 # Tomorrow's plan
 
 Notes written at the user's request so the plan survives a new session.
-Status: item 1 is **done**. Items 2 and 3 are still to start.
+Status: items 0 and 1 are **done**, item 2 is mostly done, item 3 has not
+started. Production Postgres is still the one outstanding blocker.
+
+## Recent work — the board now survives a cold start
+
+The live site looked broken ("nothing is loading") even though
+`GET /api/board` returned 200. The cause was a cold-start UX problem, not an
+API problem: every Render deploy wipes the instance disk, so `.data/board.json`
+was lost and the board had to rebuild through several live scrapes. During
+that window the app showed the ordinary empty state ("Start with a live
+search"), which looks identical to a broken page.
+
+What changed:
+
+- **Postgres board persistence.** New `board_snapshots` table (id, payload
+  JSONB, fetchedAt) in `server/db/schema.ts`, migration
+  `drizzle/0001_damp_lyja.sql`. `server/lib/board.ts` reads the disk copy
+  first, then Postgres, and writes back after each niche and at the end of a
+  rebuild.
+- **The board stays on screen.** A refresh no longer blanks the page. Fresh
+  listings are merged into the previous board niche by niche: successful
+  niches are replaced, niches that failed keep their previous listings.
+- **Explicit building state.** The API returns `building: true` when there is
+  no data yet, and `app/(tabs)/index.tsx` shows "Building today's board…"
+  with skeleton cards instead of the misleading empty state.
+- **Degraded Amazon results are not published as a real niche.** A new
+  `degraded` flag on `PipelineResult` marks results that came from the
+  generic Best Sellers fallback after Amazon rate-limited the keyword search.
+  Degraded results never replace a properly refreshed niche.
+- **Discover header removed.** `app/(tabs)/_layout.tsx` sets
+  `headerShown: false` for the Discover tab. Saved, Compare and Assumptions
+  keep their headers.
+
+Commits: `2d1637d` (header), `f4dbcdf` (persistent board + building state).
+
+### Still outstanding in production
+
+`GET https://rougely.onrender.com/api/history` still reports
+`"storage":"file"`, so **`DATABASE_URL` is still missing from Render's
+environment** and the Postgres persistence is not active in production.
+
+**Next action for the user:** Render → rougely → Environment → add
+`DATABASE_URL` (the Neon `neondb` connection string) → save → Manual Deploy.
+Then re-check `/api/history` and confirm it says `"storage":"postgres"`, and
+confirm the board is still populated after the next deploy.
+
+Do not paste the secret into chat.
 
 ## 0. Persistent rank history, so "hot" is real — DONE
 
@@ -87,6 +133,11 @@ Done:
   fields", which was wrong for a board.
 - **Board rebuild**: a rebuild now starts from an empty list, so listings
   that drop out of the live results no longer pile up across refreshes.
+- **Discover tab header removed**, so the first screen starts with the hero
+  instead of an empty bar.
+- **"Building today's board…" state** replaces the misleading empty state
+  while the first board is being built, with skeleton cards and an
+  explanation of what is happening.
 
 Still worth doing:
 
@@ -123,6 +174,19 @@ Things to work out together:
 - App Store review: the app scrapes Amazon and Made-in-China, so the data
   source needs to be disclosed clearly.
 - TestFlight for internal testing before the public release.
+
+## Next moves, in order
+
+1. Add `DATABASE_URL` in Render and redeploy (the user's action). Then
+   confirm `/api/history` says `"storage":"postgres"` and that the board is
+   still populated after the next deploy.
+2. Once history survives, confirm the card momentum labels read real
+   "Rising"/"Falling" from `trendBasis: history`. Peer-relative labels
+   ("Above peers") are only a fallback when there is no comparison point.
+3. Light mode and typography polish on Saved, Compare, Assumptions and the
+   onboarding modal.
+4. Plan the iPhone app path (Expo/EAS/TestFlight) and decide on API auth and
+   rate limiting before the API is used broadly from phones.
 
 ## Working agreements for this project
 
