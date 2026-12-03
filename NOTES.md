@@ -138,13 +138,28 @@ Done:
 - **"Building today's board…" state** replaces the misleading empty state
   while the first board is being built, with skeleton cards and an
   explanation of what is happening.
+- **Readable colours in light mode.** `constants/theme.ts` now carries
+  theme-aware text tones (`accentText`, `accentFill`, `onAccent`, `goodText`,
+  `warnText`, `badText`, `bronzeText`) instead of the raw logo palette being
+  used for text. The old palette green on a white card was hard to read.
+- **One type scale.** `constants/theme.ts` exports a `type` scale (display,
+  title, section, body, small, caption, label, overline) that the shared UI
+  and the cards now use, so headings and labels match across screens.
+- **Not-found page** follows the theme instead of being hard-coded dark.
+- **Onboarding modal** scrolls on a small phone, has a softer backdrop in
+  light mode, and states plainly that ROI is never guessed.
+- **Saved and Compare now say what happened.** Saved products are stored by
+  id on the device. If the live catalogue has moved on, an id no longer
+  resolves and the shortlist used to look silently empty. Both screens now
+  report how many entries are missing and offer a refresh, instead of
+  pretending nothing was saved.
 
 Still worth doing:
 
-- Typography scale and rhythm across the remaining screens.
-- Light mode polish on Saved, Compare and Assumptions.
-- Empty, loading and error states beyond the Discover screen.
-- The onboarding modal could use the same polish as the hero.
+- Typography polish on the product detail screen.
+- A dedicated loading state on the product detail screen.
+- The Compare table is a horizontal scroll on a phone; a stacked layout
+  would read better.
 
 ## 3. Launch as an iPhone app
 
@@ -184,9 +199,12 @@ Things to work out together:
    "Rising"/"Falling" from `trendBasis: history`. Peer-relative labels
    ("Above peers") are only a fallback when there is no comparison point.
 3. Light mode and typography polish on Saved, Compare, Assumptions and the
-   onboarding modal.
+   onboarding modal — DONE (see "Make the site more appealing").
 4. Plan the iPhone app path (Expo/EAS/TestFlight) and decide on API auth and
    rate limiting before the API is used broadly from phones.
+5. Product detail screen: typography pass and a loading state.
+6. Compare table: a stacked layout for phones instead of a horizontal
+   scroll.
 
 ## Working agreements for this project
 
