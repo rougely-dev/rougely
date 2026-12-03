@@ -3,8 +3,11 @@ import {
   decodeEntities,
   isBlockedPage,
   AmazonBlockedError,
+  AmazonRateLimitedError,
+  AMAZON_HEADERS,
 } from './http';
 import { fetchAmazonPage } from './session';
+import { expired, remaining, sleepWithin } from './deadline';
 
 export type AmazonSearchHit = {
   asin: string;
@@ -20,6 +23,7 @@ export type AmazonDetail = {
   asin: string;
   title: string;
   brand: string | null;
+  image: string | null;
   price: number | null;
   bsr: number | null;
   bsrCategory: string | null;
@@ -126,6 +130,11 @@ export function parseDetailPage(html: string, asin: string): AmazonDetail {
     parseNumber((html.match(/([\d,]+)\s*reviews/) || [])[1] || '');
   const boughtText =
     (html.match(/([\d.,]+[KkMm]?\+?)\s*bought in past month/) || [])[1] || null;
+  /**
+   * The main product image. It is taken from the image on the page itself,
+   * because a search by ASIN has no search card to take the picture from.
+   */
+  const image = pickImage(html);
   const weightText = (
     html.match(/Item Weight[\s\S]{0,400}?<\/th>\s*<td[^>]*>([^<]{1,80})</) || []
   )[1] || '';
@@ -137,6 +146,7 @@ export function parseDetailPage(html: string, asin: string): AmazonDetail {
     asin,
     title,
     brand: brand || null,
+    image,
     price,
     bsr,
     bsrCategory,
@@ -147,6 +157,41 @@ export function parseDetailPage(html: string, asin: string): AmazonDetail {
     offers,
     totalResults: null,
   };
+}
+
+/**
+ * Normalises an Amazon image address to the small size the cards use.
+ *
+ * Amazon serves the same picture at many sizes, with the size written into
+ * the file name. Asking for the card size keeps the page light on a phone.
+ */
+function normaliseImage(url: string) {
+  return url
+    .replace(/^http:\/\//, 'https://')
+    .replace(/\._[A-Za-z0-9_]+_\./, '._AC_UL320_.')
+    .replace(/\._AC\./, '._AC_UL320_.');
+}
+
+/**
+ * Reads the main product picture out of a product page.
+ *
+ * Amazon no longer puts the picture in a plain `src` attribute. It sits in
+ * the image gallery data, and the page also carries a list of every size
+ * the picture is available in, so all of those places are checked.
+ */
+function pickImage(html: string): string | null {
+  const patterns = [
+    /"hiRes":"([^"]+)"/,
+    /"large":"([^"]+)"/,
+    /id="landingImage"[^>]*?data-a-dynamic-image="\{&quot;([^&]+)&quot;/,
+    /id="landingImage"[^>]*?src="([^"]+)"/,
+    /id="imgBlkFront"[^>]*?src="([^"]+)"/,
+  ];
+  for (const pattern of patterns) {
+    const found = html.match(pattern)?.[1];
+    if (found && found.startsWith('http')) return normaliseImage(found);
+  }
+  return null;
 }
 
 function parseWeightKg(raw: string): number | null {
@@ -173,7 +218,10 @@ export function boughtToUnits(boughtText: string | null): number | null {
   return Math.round(n);
 }
 
-export async function searchAmazon(keyword: string): Promise<{
+export async function searchAmazon(
+  keyword: string,
+  options: { deadlineMs?: number } = {},
+): Promise<{
   hits: AmazonSearchHit[];
   totalResults: number | null;
 }> {
@@ -184,22 +232,34 @@ export async function searchAmazon(keyword: string): Promise<{
    */
   const q = encodeURIComponent(keyword);
   const urls = [
-    `https://www.amazon.com/gp/search?keywords=${q}&ref=nb_sb_noss`,
     `https://www.amazon.com/s?k=${q}`,
+    `https://www.amazon.com/gp/search?keywords=${q}&ref=nb_sb_noss`,
     `https://www.amazon.com/gp/search?keywords=${q}`,
     `https://www.amazon.com/gp/aw/s?k=${q}`,
   ];
+  /**
+   * The time budget for the search.
+   *
+   * Without it the retries could run for minutes, which is longer than the
+   * hosting proxy waits before it gives up and shows a gateway error. Once
+   * the budget is spent the search stops and the caller falls back on what
+   * it already has.
+   */
+  const deadline = Date.now() + (options.deadlineMs ?? 15000);
   let lastError: unknown;
   for (let attempt = 0; attempt < 4; attempt += 1) {
+    /** The budget is spent, so no further URL shapes are tried. */
+    if (Date.now() > deadline) break;
     const url = urls[attempt % urls.length];
     try {
       const html = await fetchAmazonPage(url, {
-        timeoutMs: 15000,
+        timeoutMs: Math.min(15000, Math.max(3000, deadline - Date.now())),
         attempts: attempt === 0 ? 3 : 2,
+        deadlineMs: Math.max(1000, deadline - Date.now()),
       });
       if (isBlockedPage(html)) {
         lastError = new AmazonBlockedError();
-        await new Promise((r) => setTimeout(r, 1500 * (attempt + 1)));
+        await sleepWithin(1500 * (attempt + 1), deadline);
         continue;
       }
       const parsed = parseSearchPage(html);
@@ -207,25 +267,158 @@ export async function searchAmazon(keyword: string): Promise<{
       lastError = new Error('Amazon search returned no listings.');
     } catch (e) {
       lastError = e;
+      /**
+       * Amazon is rate-limiting the server, not the shape of the address.
+       * Every other shape would fail the same way, so the rotation stops
+       * here and the caller shows a clear message instead of waiting.
+       */
+      if (e instanceof AmazonRateLimitedError) break;
     }
-    await new Promise((r) =>
-      setTimeout(r, 1200 * (attempt + 1) + Math.random() * 800),
-    );
+    await sleepWithin(1200 * (attempt + 1) + Math.random() * 800, deadline);
   }
   throw lastError instanceof Error
     ? lastError
     : new Error(`Failed to search Amazon for ${keyword}`);
 }
 
-export async function fetchAmazonDetail(asin: string): Promise<AmazonDetail> {
-  const html = await fetchAmazonPage(`https://www.amazon.com/dp/${asin}`, {
-    timeoutMs: 15000,
-    attempts: 3,
-  });
-  if (isBlockedPage(html)) {
-    throw new AmazonBlockedError();
+/**
+ * True when a text looks like an Amazon product link.
+ *
+ * Short links such as `amzn.to` are included, because they are the shape
+ * most people copy from the Amazon app.
+ */
+export function isAmazonUrl(text: string) {
+  return /(^|\s)(https?:\/\/)?(www\.)?(amazon|amzn)\.[a-z.]{2,10}\//i.test(
+    text,
+  );
+}
+
+/**
+ * Reads the product ID out of an Amazon URL.
+ *
+ * Amazon serves the same product under several different paths, so the ID
+ * is looked for in all of them rather than in one fixed place.
+ */
+export function asinFromUrl(text: string): string | null {
+  const patterns = [
+    /\/(?:dp|gp\/product|gp\/aw\/d|product)\/([A-Z0-9]{10})/i,
+    /[?&](?:asin|ref|item)=([A-Z0-9]{10})/i,
+  ];
+  for (const pattern of patterns) {
+    const found = text.match(pattern)?.[1];
+    if (found) return found.toUpperCase();
   }
-  return parseDetailPage(html, asin);
+  return null;
+}
+
+/**
+ * Resolves an Amazon link to its product ID.
+ *
+ * A short link does not contain the product ID at all, so the link has to be
+ * opened to find out which product it points at. The redirect is followed
+ * without reading the page itself, which is enough and stays quick.
+ */
+export async function resolveAsinFromUrl(url: string): Promise<string | null> {
+  const direct = asinFromUrl(url);
+  if (direct) return direct;
+  const target = /^https?:\/\//i.test(url.trim())
+    ? url.trim()
+    : `https://${url.trim()}`;
+  try {
+    const res = await fetch(target, {
+      method: 'GET',
+      redirect: 'follow',
+      headers: { 'user-agent': AMAZON_HEADERS['user-agent'] },
+      signal: AbortSignal.timeout(15000),
+    });
+    const found =
+      asinFromUrl(res.url) ??
+      asinFromUrl(
+        (res.headers.get('location') ?? '') || res.url,
+      );
+    if (found) return found;
+    /**
+     * Some short links answer with a page that only links to the product, so
+     * the page body is checked as well.
+     */
+    const body = await res.text();
+    return asinFromUrl(body);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetches the detail page for one ASIN.
+ *
+ * Amazon rate-limits by URL shape as well as by frequency, so several URL
+ * forms are tried in turn. The plain `/dp/` address is the one that gets
+ * throttled most often, which used to make every ASIN lookup fail while
+ * keyword searches still worked.
+ */
+export async function fetchAmazonDetail(
+  asin: string,
+  options: { deadlineMs?: number } = {},
+): Promise<AmazonDetail> {
+  const urls = [
+    `https://www.amazon.com/dp/${asin}`,
+    `https://www.amazon.com/gp/product/${asin}`,
+    `https://www.amazon.com/gp/aw/d/${asin}`,
+    `https://www.amazon.com/dp/${asin}?th=1&psc=1`,
+  ];
+  /**
+   * The time budget for the page.
+   *
+   * Each URL shape is tried with its own retries, so without a budget the
+   * four shapes could take minutes between them. The budget stops the tries
+   * so a slow page cannot hold up the whole search.
+   */
+  const deadline = Date.now() + (options.deadlineMs ?? 12000);
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    /** The budget is spent, so no further URL shapes are tried. */
+    if (Date.now() > deadline) break;
+    const url = urls[attempt % urls.length];
+    try {
+      const html = await fetchAmazonPage(url, {
+        timeoutMs: Math.min(15000, Math.max(3000, deadline - Date.now())),
+        attempts: attempt === 0 ? 3 : 2,
+        deadlineMs: Math.max(1000, deadline - Date.now()),
+      });
+      if (isBlockedPage(html)) {
+        lastError = new AmazonBlockedError();
+        await sleepWithin(1500 * (attempt + 1), deadline);
+        continue;
+      }
+      const detail = parseDetailPage(html, asin);
+      /**
+       * A page that parses to nothing useful is treated as a failed fetch, so
+       * the next URL shape is tried instead of returning an empty listing.
+       */
+      if (!detail.title) {
+        lastError = new Error('Amazon returned a page without product details.');
+        continue;
+      }
+      return detail;
+    } catch (e) {
+      lastError = e;
+      /**
+       * A product code that Amazon does not know stays unknown on every URL
+       * shape, so trying the other three only wastes the request's time.
+       */
+      if (e instanceof Error && /\bHTTP 40[04]\b/.test(e.message)) break;
+      /**
+       * Amazon is rate-limiting the server, not the shape of the address.
+       * Every other shape would fail the same way, so the rotation stops
+       * here and the caller shows a clear message instead of waiting.
+       */
+      if (e instanceof AmazonRateLimitedError) break;
+    }
+    await sleepWithin(1200 * (attempt + 1) + Math.random() * 800, deadline);
+  }
+  throw lastError instanceof Error
+    ? lastError
+    : new Error(`Failed to load the Amazon page for ${asin}`);
 }
 
 const CATEGORY_SLUGS = [
@@ -272,14 +465,30 @@ export function parseBestsellerPage(html: string): AmazonSearchHit[] {
   return hits;
 }
 
-export async function fetchBestsellerFallback(): Promise<AmazonSearchHit[]> {
+export async function fetchBestsellerFallback(
+  options: { deadlineMs?: number } = {},
+): Promise<AmazonSearchHit[]> {
   const collected: AmazonSearchHit[] = [];
   const seen = new Set<string>();
+  /**
+   * The time budget for the fallback.
+   *
+   * This runs after the real search has already failed, so it only gets the
+   * time that is left. Walking every category page would otherwise push the
+   * request past the point where the hosting proxy gives up.
+   */
+  const deadline = Date.now() + (options.deadlineMs ?? 10000);
   for (const slug of CATEGORY_SLUGS) {
+    /** The budget is spent, so no further categories are read. */
+    if (Date.now() > deadline) break;
     try {
       const html = await fetchAmazonPage(
         `https://www.amazon.com/gp/bestsellers/${slug}/`,
-        { timeoutMs: 15000, attempts: 2 },
+        {
+          timeoutMs: Math.min(15000, Math.max(3000, deadline - Date.now())),
+          attempts: 2,
+          deadlineMs: Math.max(1000, deadline - Date.now()),
+        },
       );
       const hits = parseBestsellerPage(html);
       for (const hit of hits) {
@@ -287,6 +496,8 @@ export async function fetchBestsellerFallback(): Promise<AmazonSearchHit[]> {
         seen.add(hit.asin);
         collected.push(hit);
       }
+      /** One category is enough, because the results are filtered by keyword. */
+      if (collected.length) break;
     } catch {
       continue;
     }

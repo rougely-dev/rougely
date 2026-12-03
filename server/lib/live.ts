@@ -5,6 +5,7 @@
  * the caching and fallback behaviour stays identical in both places.
  */
 import { buildOpportunities } from './pipeline';
+import { beginUserSearch, endUserSearch } from './scrapeSlot';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -14,6 +15,15 @@ const lastGood = new Map<string, { at: number; body: string }>();
 /** Keywords that currently have a background refresh running. */
 const refreshing = new Set<string>();
 const TTL_MS = 10 * 60 * 1000;
+
+/**
+ * The time a live scrape is allowed to take.
+ *
+ * The hosting proxy gives up on a request that takes too long and shows the
+ * user a gateway error. The scrape stops itself before that happens and
+ * returns the live data it already has, so the page still works.
+ */
+const SCRAPE_DEADLINE_MS = 22 * 1000;
 
 /**
  * Amazon blocks automated traffic regularly, so successful scrapes are also
@@ -101,6 +111,7 @@ export async function getOpportunities(
         const result = await buildOpportunities(query.keyword, {
           limit: query.limit,
           asins: query.asins,
+          deadlineMs: SCRAPE_DEADLINE_MS,
         });
         if (result.opportunities.length) {
           const body = JSON.stringify({
@@ -143,10 +154,17 @@ export async function getOpportunities(
     };
   }
 
+  /**
+   * The search is marked as one a person is waiting for, so the background
+   * board build stops scraping and lets this one through. Without it the two
+   * compete for Amazon's allowance and the user's search comes back empty.
+   */
+  beginUserSearch();
   try {
     const result = await buildOpportunities(query.keyword, {
       limit: query.limit,
       asins: query.asins,
+      deadlineMs: SCRAPE_DEADLINE_MS,
     });
 
     /**
@@ -192,5 +210,7 @@ export async function getOpportunities(
         fetchedAt: new Date().toISOString(),
       }),
     };
+  } finally {
+    endUserSearch();
   }
 }

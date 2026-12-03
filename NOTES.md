@@ -49,6 +49,112 @@ confirm the board is still populated after the next deploy.
 
 Do not paste the secret into chat.
 
+## Recent work — Amazon searches work again, and they finish in time
+
+Two bugs were reported: the app showed a gateway error, and pasting an
+Amazon URL returned nothing.
+
+### The gateway error
+
+Live scrapes ran for 102–120 seconds, which is longer than the hosting proxy
+waits, so Render answered with a gateway error. The scrapes are now bound by
+a time budget:
+
+- New `server/lib/deadline.ts` with `remaining`, `expired`, `left` and
+  `sleepWithin`. Every wait checks the clock, so no retry pause and no
+  request can run past the budget.
+- `server/lib/http.ts`, `server/lib/session.ts`, `server/lib/amazon.ts` and
+  `server/lib/wholesale.ts` all take a `deadlineMs` and stop retrying once it
+  is spent.
+- A product code Amazon does not know answers with a 404. That used to be
+  retried through all four URL shapes, which took 41 seconds for one bad
+  code. A 404 or 400 now ends the attempts immediately.
+- `SCRAPE_DEADLINE_MS` in `server/lib/live.ts` is the budget for a
+  user-facing search.
+
+### The empty Amazon search
+
+The real cause was not the URL parsing. **Amazon answers a request that has
+no session cookie with an error page**, which showed up as "HTTP 503" and an
+empty result set. The same address worked in a browser because the browser
+already had a session.
+
+- New `ensureSession()` in `server/lib/session.ts`. It fetches one small page
+  that hands out Amazon's `session-id` cookie, and the cookie is shared by
+  every request. It is refreshed every ten minutes.
+- A 503 or 429 answer now throws the session away so the next attempt sets
+  up a fresh one.
+- `searchAmazon()` tries `https://www.amazon.com/s?k=…` first, which is the
+  shape that answers most reliably.
+
+After this, a keyword search returns real listings in 12–14 seconds, a
+three-ASIN search returns all three with matched quotes in 6.5 seconds, and
+an Amazon URL search returns the product with a matched quote.
+
+### Amazon was blocking the server, not one request
+
+The board build sends about seventy Amazon pages for its five niches, and it
+sent them in bursts. Amazon counts requests per address, so the whole server
+was put into a block that lasted far longer than the build itself, and every
+search came back empty while the block was on.
+
+- `MIN_REQUEST_GAP_MS` in `server/lib/session.ts` puts at least 700 ms
+  between two Amazon requests, so Amazon sees a trickle instead of a burst.
+- A second refusal in a row raises `AmazonRateLimitedError`, which stops the
+  URL-shape rotation. A throttled answer is about the address doing too much,
+  not about the shape of the address, so the other shapes would fail the same
+  way and only make the block longer.
+- `isThrottleRedirect()` recognises Amazon's tiny block page, which arrives
+  with a 200 as well as with a 503.
+- `noteRateLimited()` starts a 90 second pause. During the pause the server
+  answers straight away with a clear message instead of sending requests
+  that cannot succeed.
+- `server/lib/board.ts` stops the build when the pause is on and keeps the
+  listings it already has.
+
+### A product code that does not exist
+
+Amazon answers an unknown product with a 404, and the retry through all four
+URL shapes took 41 seconds for one bad code. A 404 or 400 now ends the
+attempts immediately, and the message says "B07D5JFXWK is not on Amazon"
+instead of showing a raw status code. That request now takes one second.
+
+### Searching by Amazon URL
+
+- The app accepts `/dp/`, `/gp/product/`, `/gp/aw/d/` and `/product/` paths,
+  `?asin=`, `?ref=` and `?item=` query values, plain ASINs in either case,
+  and several ASINs at once.
+- `amzn.to` short links do not contain the product ID, so they are resolved
+  on the server (`resolveAsinFromUrl`) and sent as `urls`.
+- `server/standalone.ts` accepts `?asins=` and `?urls=`.
+
+### A search a person is waiting for comes first
+
+The background board build and a user search competed for Amazon's request
+allowance, which is why a user search sometimes came back empty.
+
+- New `server/lib/scrapeSlot.ts` with `beginUserSearch`, `endUserSearch`,
+  `userSearchActive` and `waitForUserSearch`.
+- `server/lib/live.ts` marks a search as user-facing and always releases the
+  mark in a `finally` block.
+- `server/lib/board.ts` waits for a user search to finish before each niche
+  and passes `yieldToUserSearch`, so the board stops asking for pages as soon
+  as someone starts a search.
+
+### Quote matching was tightened
+
+A $58.99 TV backlight was matched to a $1.89 "USB data sync cord", and then
+to a TV repair bar. Both were wrong products with a made up ROI.
+
+- A phrase-scoped quote needs at least two matching words.
+- Generic words count in full inside a phrase-scoped quote.
+- A quote below 5% of retail is rejected for every quote type.
+- `titleSearchPhrases()` builds supplier phrases from the product's own
+  title, and `productTypePhrases()` skips quantity words such as "pack".
+
+The Govee TV Backlight now matches a genuine LED strip light from
+`Shenzhen Topledvision Lighting Co., Ltd.` at about 6% of retail.
+
 ## 0. Persistent rank history, so "hot" is real — DONE
 
 The momentum on a card used to fall back to a peer comparison whenever there

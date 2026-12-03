@@ -80,6 +80,12 @@ export default function DiscoverScreen() {
   const [fetchedAt, setFetchedAt] = useState<string | null>(null);
   const [totalResults, setTotalResults] = useState<number | null>(null);
   const [wholesaleCount, setWholesaleCount] = useState(0);
+  /**
+   * Set when a search finished without any results. The empty state then
+   * explains what happened instead of showing the generic start screen,
+   * which would look like the search had never been run.
+   */
+  const [emptySearch, setEmptySearch] = useState<string | null>(null);
   const requestId = useRef(0);
   const lastRequested = useRef('');
 
@@ -96,7 +102,9 @@ export default function DiscoverScreen() {
      */
     if (boardBuilding) return '';
     const throttled = warnings.filter((w) =>
-      /rate-limit|Blocked by Amazon|temporarily rate-limited/i.test(w),
+      /rate-limit|Blocked by Amazon|temporarily rate-limited|rate limiting|is rate-limiting/i.test(
+        w,
+      ),
     ).length;
     if (throttled) {
       return `Amazon is rate-limiting some requests right now. The ${scored.length} opportunities below still use real live data, and the list refreshes automatically.`;
@@ -123,9 +131,26 @@ export default function DiscoverScreen() {
           source === 'asin' || source === 'csv'
             ? extractAsins(trimmed)
             : undefined;
+        /**
+         * A pasted Amazon link may be a short link, which does not contain
+         * the product ID. Those links are sent as links, so the server can
+         * open them and find out which product they point at.
+         */
+        const urls =
+          source === 'asin' && !asins?.length && isAmazonLink(trimmed)
+            ? [trimmed]
+            : undefined;
+        if (source === 'asin' && !asins?.length && !urls?.length) {
+          setError(
+            'That does not look like an Amazon link or a product ID. Paste a full Amazon product link, or type the 10 character ASIN.',
+          );
+          setScored([]);
+          return;
+        }
         const response = await fetchOpportunities({
-          keyword: asins?.length ? '' : trimmed,
+          keyword: asins?.length || urls?.length ? '' : trimmed,
           asins,
+          urls,
           limit: 12,
         });
         if (id !== requestId.current) return;
@@ -135,6 +160,17 @@ export default function DiscoverScreen() {
         }));
         setScored(next);
         mergeProducts(response.opportunities);
+        /**
+         * A search that found nothing needs to say so. Without this the
+         * empty state would look like the search never ran.
+         */
+        setEmptySearch(
+          next.length
+            ? null
+            : source === 'asin' || source === 'csv'
+              ? 'No live data came back for that product. Check the ASIN or link, and try again in a moment.'
+              : 'No live listings came back for that search. Try a different keyword, or try again in a moment.',
+        );
         /**
          * Amazon rate-limiting produces one message per failed request, which
          * floods the screen. Only the summary lines are shown, and the
@@ -193,6 +229,7 @@ export default function DiscoverScreen() {
         }));
         setScored(next);
         mergeProducts(response.opportunities);
+        setEmptySearch(null);
         setWarnings(response.errors ?? []);
         setRefreshing(Boolean(response.refreshing) || Boolean(response.partial));
         setFetchedAt(response.fetchedAt ?? null);
@@ -244,12 +281,14 @@ export default function DiscoverScreen() {
       setQuery({ text, source });
       if (text.trim()) {
         lastRequested.current = '';
+        setEmptySearch(null);
         runSearch(text, source);
       } else {
         requestId.current += 1;
         setScored([]);
         setError(null);
         setWarnings([]);
+        setEmptySearch(null);
         /** Clearing the search returns the landing page to the daily board. */
         void loadBoard();
       }
@@ -357,9 +396,11 @@ export default function DiscoverScreen() {
 
   const detectSource = (text: string): Query['source'] => {
     const t = text.trim();
-    if (/^B0[A-Z0-9]{8}$/i.test(t)) return 'asin';
-    if (/amazon\.(com|co\.[a-z]{2,4})\/(dp|gp\/product)\//i.test(t))
-      return 'asin';
+    if (isAsinToken(t)) return 'asin';
+    /** Any pasted Amazon link or list of ASINs is an ASIN search. */
+    if (extractAsins(t).length) return 'asin';
+    /** A short Amazon link does not contain the product ID. */
+    if (isAmazonLink(t)) return 'asin';
     if (CATEGORIES.some((c) => c.toLowerCase() === t.toLowerCase()))
       return 'category';
     return 'keyword';
@@ -834,6 +875,26 @@ export default function DiscoverScreen() {
                 />
               }
             />
+          ) : emptySearch ? (
+            /**
+             * The search ran and came back with nothing. Saying so is much
+             * clearer than showing the start screen, which would look like
+             * the search never happened.
+             */
+            <EmptyState
+              title="No live data came back"
+              body={emptySearch}
+              action={
+                <Button
+                  label="Try again"
+                  variant="primary"
+                  onPress={() => {
+                    lastRequested.current = '';
+                    runSearch(query.text, query.source);
+                  }}
+                />
+              }
+            />
           ) : (
             <EmptyState
               title="Start with a live search"
@@ -862,16 +923,69 @@ export default function DiscoverScreen() {
   );
 }
 
+/**
+ * True when a token looks like an Amazon product ID.
+ *
+ * A real product ID is ten letters and digits and always contains at least
+ * one digit. That check keeps ordinary ten letter words such as
+ * "waterproof" and "blackberry" from being mistaken for a product ID.
+ */
+function isAsinToken(token: string) {
+  const value = token.trim().toUpperCase();
+  if (!/^[A-Z0-9]{10}$/.test(value)) return false;
+  return /\d/.test(value);
+}
+
+/**
+ * Pulls Amazon product IDs out of pasted text.
+ *
+ * The text can be a plain ASIN, an Amazon link in any of the URL shapes
+ * Amazon uses, a short list of ASINs, or a line from a CSV. The ID is read
+ * from the link path rather than from one fixed URL pattern, because
+ * Amazon serves the same product under several different paths.
+ */
 function extractAsins(text: string): string[] {
-  const matches = text.match(/B0[A-Z0-9]{8}/gi);
-  if (matches && matches.length) {
-    return Array.from(new Set(matches.map((m) => m.toUpperCase())));
+  const found: string[] = [];
+  const add = (value?: string | null) => {
+    if (!value) return;
+    const asin = value.trim().toUpperCase();
+    if (!isAsinToken(asin)) return;
+    if (!found.includes(asin)) found.push(asin);
+  };
+
+  /** Amazon product links, in every URL shape they use. */
+  const urlPattern =
+    /(?:amazon\.[a-z.]{2,10}|amzn\.[a-z.]{2,10})\/[^?\s]*?\/(?:dp|gp\/product|gp\/aw\/d|product)\/([A-Z0-9]{10})/gi;
+  for (const match of text.matchAll(urlPattern)) add(match[1]);
+
+  /** Links where the product ID sits in a query parameter instead. */
+  const queryPattern = /[?&](?:asin|ref|item)=([A-Z0-9]{10})/gi;
+  for (const match of text.matchAll(queryPattern)) add(match[1]);
+
+  /**
+   * Plain product IDs, separated by commas, spaces or newlines.
+   *
+   * A product ID is read in either case, because people type them in
+   * lowercase too. Words that happen to be ten characters long are filtered
+   * out by the digit check, so "waterproof" stays a keyword.
+   */
+  for (const match of text.matchAll(/[A-Za-z0-9]{10}/g)) {
+    const start = match.index ?? 0;
+    const before = text[start - 1] ?? '';
+    const after = text[start + match[0].length] ?? '';
+    if (/[A-Za-z0-9]/.test(before) || /[A-Za-z0-9]/.test(after)) continue;
+    add(match[0]);
   }
-  const urlMatch = text.match(
-    /amazon\.[^/]+\/(?:dp|gp\/product)\/([A-Z0-9]{10})/i,
-  );
-  if (urlMatch) return [urlMatch[1].toUpperCase()];
-  return [];
+
+  return found;
+}
+
+/**
+ * True when the text is an Amazon link, even when no product ID could be
+ * read from it. A short link needs to be opened on Amazon first.
+ */
+function isAmazonLink(text: string) {
+  return /(?:amazon\.[a-z.]{2,10}|amzn\.[a-z.]{2,10})\//i.test(text);
 }
 
 function Stepper({

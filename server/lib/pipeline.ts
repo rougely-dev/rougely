@@ -6,11 +6,13 @@ import {
   AmazonDetail,
   AmazonSearchHit,
 } from './amazon';
+import { AmazonRateLimitedError } from './http';
 import {
   searchWholesale,
   WholesaleOffer,
   slugify,
   productTypePhrases,
+  titleSearchPhrases,
   ProductTypePhrase,
 } from './wholesale';
 import {
@@ -19,6 +21,8 @@ import {
   appendHistory,
   readHistory,
 } from './rankHistory';
+import { sleepWithin } from './deadline';
+import { userSearchActive } from './scrapeSlot';
 
 export type Momentum = 'Rising' | 'Stable' | 'Falling';
 export type Competition = 'Low' | 'Medium' | 'High';
@@ -217,23 +221,34 @@ export function matchWholesale(
        * Comparing it against the whole Amazon title would fail on wording
        * differences ("Strip" vs "Light-Emission").
        */
-      const source =
-        offer.specific && offer.phrase
-          ? tokens(offer.phrase)
-          : productTokens;
+      const isPhrase = Boolean(offer.specific && offer.phrase);
+      const source = isPhrase ? tokens(offer.phrase as string) : productTokens;
       const sourceTokens = source.length ? source : productTokens;
       let base = 0;
       for (const token of sourceTokens) {
         if (!hay.includes(token)) continue;
-        /** Generic product words carry less signal than specific ones. */
-        base += GENERIC_TOKENS.has(token) ? 0.5 : 1;
+        /**
+         * Generic product words carry less signal than specific ones, but
+         * only inside a broad keyword pool. A quote that was already scoped
+         * to this product type counts every word in full, because the phrase
+         * itself is the proof that the products match. Counting "feeder" and
+         * "bowl" at half weight meant a genuine slow feeder bowl never
+         * reached the matching threshold.
+         */
+        base += isPhrase || !GENERIC_TOKENS.has(token) ? 1 : 0.5;
       }
       /**
        * A quote from a product-type search was already scoped to this kind of
-       * product, so it earns a bonus — but only if it still shares at least
-       * one word with the listing, otherwise it is a different product.
+       * product, so it earns a bonus. The bonus needs two matching words
+       * though, not one.
+       *
+       * A single word is not enough on its own: a "sync tvs" search returns
+       * USB data sync cables, and a "tv backlight" search returns HDMI
+       * cables. Both share one word with the phrase while being a completely
+       * different product, and matching them would show a made up ROI for a
+       * product nobody would actually buy.
        */
-      const score = offer.specific && base > 0 ? base + 1.5 : base;
+      const score = isPhrase && base >= 2 ? base + 1.5 : base;
       return { offer, score };
     })
     .sort((a, b) => b.score - a.score || a.offer.low - b.offer.low);
@@ -341,11 +356,17 @@ export function isPlausibleQuote(
    * that merely shares generic words ("LED", "strip"). Rejecting it keeps the
    * ROI figures honest instead of showing four-digit returns.
    *
-   * A product-type quote was scoped to this exact kind of product, so it is
-   * allowed a wider band — branded items genuinely cost a small fraction of
-   * their retail price.
+   * The same floor is used for a product-type quote. A supplier's
+   * "tv backlight" page is full of TV repair parts that cost a couple of
+   * dollars, while the ambient light strip that is actually the same product
+   * costs far more than 5% of its retail price. Allowing those through
+   * showed a 2000% ROI on a product that simply has no wholesale match.
+   *
+   * A product-type quote is still allowed to cost more than half of the
+   * retail price, because it is the same kind of product and that just means
+   * a poor margin.
    */
-  if (ratio < (specific ? 0.01 : 0.05)) return false;
+  if (ratio < 0.05) return false;
   return true;
 }
 
@@ -468,13 +489,52 @@ function median(values: number[]): number {
     : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/**
+ * Alternates two lists of phrases, dropping any duplicates.
+ *
+ * The two lists are search phrases for the same product, so each one covers
+ * the other's blind spot. Alternating them means both get a turn before the
+ * list is cut short.
+ */
+function interleave<T extends { phrase: string }>(first: T[], second: T[]): T[] {
+  const out: T[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; i < Math.max(first.length, second.length); i += 1) {
+    for (const entry of [first[i], second[i]]) {
+      if (!entry || seen.has(entry.phrase)) continue;
+      seen.add(entry.phrase);
+      out.push(entry);
+    }
+  }
+  return out;
+}
+
 export async function buildOpportunities(
   keyword: string,
-  options: { limit?: number; asins?: string[] } = {},
+  options: {
+    limit?: number;
+    asins?: string[];
+    deadlineMs?: number;
+    /**
+     * True when this runs as background board work. The build then gives up
+     * its remaining scrapes as soon as a user starts a search, so the person
+     * waiting gets Amazon's full request allowance.
+     */
+    yieldToUserSearch?: boolean;
+  } = {},
 ): Promise<PipelineResult> {
   const limit = options.limit ?? 10;
   const errors: string[] = [];
   const fetchedAt = new Date().toISOString();
+  /**
+   * The time budget for the whole search.
+   *
+   * A scrape touches many pages, and a slow one used to run past the time
+   * the hosting proxy is willing to wait, which showed up as a bad gateway
+   * error for the user. Once the budget is spent the search stops asking for
+   * more pages and returns what it already has, which is still live data.
+   */
+  const deadline = Date.now() + (options.deadlineMs ?? 25000);
 
   let hits: AmazonSearchHit[] = [];
   let totalResults: number | null = null;
@@ -484,44 +544,135 @@ export async function buildOpportunities(
    * these results are not really about this niche.
    */
   let degraded = false;
+  /**
+   * Detail pages that have already been fetched.
+   *
+   * A search by ASIN has to open the product page anyway, so those pages are
+   * kept here instead of being fetched a second time later on. Fetching the
+   * same page twice doubles the chance of running into the rate limiter.
+   */
+  const details = new Map<string, AmazonDetail>();
+  /**
+   * True when the search came from ASINs rather than a keyword. The quote
+   * pool is then built from each product's own title.
+   */
+  const isAsinSearch = Boolean(options.asins?.length);
 
   if (options.asins?.length) {
-    const results = await Promise.all(
-      options.asins.map(async (asin): Promise<AmazonSearchHit | null> => {
-        try {
-          const detail = await fetchAmazonDetail(asin);
-          return {
-            asin,
-            title: detail.title,
-            image: '',
-            price: detail.price,
-            rating: detail.rating,
-            boughtText: detail.boughtText,
-            sponsored: false,
-          };
-        } catch (e) {
-          errors.push(
-            `Lookup failed for ${asin}: ${e instanceof Error ? e.message : 'error'}`,
-          );
-          return null;
-        }
-      }),
-    );
+    /**
+     * Only a handful of product pages are opened at once. Amazon throttles
+     * bursts of requests, so a long list of ASINs would come back empty
+     * instead of partly filled. The rest of the list is not looked up.
+     */
+    const MAX_ASINS = 6;
+    const requested = options.asins;
+    const lookup = requested.slice(0, MAX_ASINS);
+    if (requested.length > MAX_ASINS) {
+      errors.push(
+        `Only the first ${MAX_ASINS} of the ${requested.length} products were analysed, because Amazon limits how many pages can be read at once.`,
+      );
+    }
+    /**
+     * The product pages are opened two at a time. Amazon answers a burst of
+     * requests with a 503, so a wider burst came back blocked instead of
+     * partly filled.
+     */
+    const results: (AmazonSearchHit | null)[] = [];
+    for (let i = 0; i < lookup.length; i += 2) {
+      if (Date.now() > deadline) {
+        errors.push(
+          'This search took a while, so it was stopped early. The products shown are live, but a few extra fields could not be refreshed.',
+        );
+        break;
+      }
+      const chunk = lookup.slice(i, i + 2);
+      const chunkResults = await Promise.all(
+        chunk.map(async (asin): Promise<AmazonSearchHit | null> => {
+          try {
+            const detail = await fetchAmazonDetail(asin, {
+              deadlineMs: Math.max(1000, deadline - Date.now()),
+            });
+            details.set(asin, detail);
+            return {
+              asin,
+              title: detail.title,
+              image: detail.image ?? '',
+              price: detail.price,
+              rating: detail.rating,
+              boughtText: detail.boughtText,
+              sponsored: false,
+            };
+          } catch (e) {
+            const message = e instanceof Error ? e.message : 'error';
+            /**
+             * A code Amazon does not know is a typo, or a product that has
+             * been taken down. The raw HTTP message means nothing to a
+             * seller, so it is replaced with a plain explanation.
+             */
+            if (e instanceof AmazonRateLimitedError) {
+              errors.push(
+                'Amazon is rate-limiting requests from the server right now. Please try again in a minute.',
+              );
+              return null;
+            }
+            errors.push(
+              /\bHTTP 404\b/.test(message)
+                ? `${asin} is not on Amazon. Check the link or product code and try again.`
+                : `Lookup failed for ${asin}: ${message}`,
+            );
+            return null;
+          }
+        }),
+      );
+      results.push(...chunkResults);
+      await sleepWithin(300 + Math.random() * 400, deadline);
+    }
     hits = results.filter(
       (r): r is AmazonSearchHit => r !== null && typeof r.asin === 'string',
     );
+    if (!hits.length) {
+      errors.push(
+        'None of those ASINs could be loaded from Amazon. Check the ASIN and try again.',
+      );
+    }
   } else {
     try {
-      const search = await searchAmazon(keyword);
+      const search = await searchAmazon(keyword, {
+        deadlineMs: Math.max(1000, deadline - Date.now()),
+      });
       hits = search.hits.filter((h) => !h.sponsored);
       totalResults = search.totalResults;
     } catch (e) {
+      /**
+       * When Amazon is refusing this server there is no point in trying the
+       * Best Sellers list either, because it is refused in the same way.
+       * The search stops here with a clear message instead of spending the
+       * whole budget on requests that cannot succeed.
+       */
+      if (e instanceof AmazonRateLimitedError) {
+        errors.push(
+          'Amazon is rate-limiting requests from the server right now. Please try again in a minute.',
+        );
+        hits = [];
+        degraded = true;
+        return {
+          opportunities: [],
+          keyword,
+          totalSearchResults: null,
+          wholesaleOfferCount: 0,
+          errors,
+          fetchedAt,
+          degraded: true,
+        };
+      }
       errors.push(
         `Amazon search failed: ${e instanceof Error ? e.message : 'error'}. Falling back to Best Sellers.`,
       );
-      const fallback = (await fetchBestsellerFallback()).filter(
-        (h) => !h.sponsored,
-      );
+      const fallback = (
+        await fetchBestsellerFallback({
+          deadlineMs: Math.max(1000, deadline - Date.now()),
+        })
+      ).filter((h) => !h.sponsored);
       /**
        * Best Sellers is a general list, so it has to be filtered down to
        * listings that actually match the keyword. Otherwise a search for
@@ -562,9 +713,10 @@ export async function buildOpportunities(
 
   let wholesaleOffers: WholesaleOffer[] = [];
   try {
-    const result = await searchWholesale(keyword);
-    wholesaleOffers = result.offers;
-    if (!wholesaleOffers.length) {
+    const result = await searchWholesale(keyword, {
+      deadlineMs: Math.max(1000, deadline - Date.now()),
+    });    wholesaleOffers = result.offers;
+    if (!wholesaleOffers.length && !isAsinSearch) {
       errors.push('No wholesale quotes returned for this keyword.');
     }
   } catch (e) {
@@ -573,7 +725,6 @@ export async function buildOpportunities(
     );
   }
 
-  const details = new Map<string, AmazonDetail>();
   const concurrency = 3;
   /**
    * Amazon throttles bursts of detail-page requests. When that happens,
@@ -587,8 +738,12 @@ export async function buildOpportunities(
   /** Fetch the detail page for one search hit. */
   const loadDetail = async (hit: AmazonSearchHit) => {
     if (detailBlocked) return false;
+    /** The page was already loaded for an ASIN search, so it is not fetched again. */
+    if (details.has(hit.asin)) return true;
     try {
-      const detail = await fetchAmazonDetail(hit.asin);
+      const detail = await fetchAmazonDetail(hit.asin, {
+        deadlineMs: Math.max(1000, deadline - Date.now()),
+      });
       details.set(hit.asin, detail);
       blockedCount = 0;
       return true;
@@ -601,10 +756,23 @@ export async function buildOpportunities(
 
   const targets = organic.slice(0, Math.min(organic.length, limit + 4));
   for (let i = 0; i < targets.length; i += concurrency) {
+    /** The time budget is spent, so the search stops here and returns. */
+    if (Date.now() > deadline) {
+      errors.push(
+        'This search took a while, so it was stopped early. The listings shown are live, but a few extra fields could not be refreshed.',
+      );
+      break;
+    }
+    /**
+     * A person started a search while the board was being built. The board
+     * stops asking for more pages so the search gets Amazon's full request
+     * allowance instead of competing with it.
+     */
+    if (options.yieldToUserSearch && userSearchActive()) break;
     const chunk = targets.slice(i, i + concurrency);
     await Promise.all(chunk.map(loadDetail));
     if (detailBlocked) break;
-    await new Promise((r) => setTimeout(r, 400 + Math.random() * 400));
+    await sleepWithin(400 + Math.random() * 400, deadline);
   }
 
   /**
@@ -616,7 +784,7 @@ export async function buildOpportunities(
     organic.filter(
       (hit) => (details.get(hit.asin)?.price ?? hit.price ?? 0) > 0,
     ).length;
-  if (pricedCount() < limit && !detailBlocked) {
+  if (pricedCount() < limit && !detailBlocked && Date.now() <= deadline) {
     const extra = organic
       .slice(targets.length)
       .filter((hit) => !details.has(hit.asin))
@@ -625,7 +793,7 @@ export async function buildOpportunities(
       const chunk = extra.slice(i, i + concurrency);
       await Promise.all(chunk.map(loadDetail));
       if (detailBlocked) break;
-      await new Promise((r) => setTimeout(r, 400 + Math.random() * 400));
+      await sleepWithin(400 + Math.random() * 400, deadline);
       if (pricedCount() >= limit) break;
     }
   }
@@ -656,8 +824,28 @@ export async function buildOpportunities(
    * be matched to a type-specific quote and would be left without any ROI.
    */
   for (const hit of organic) {
-    const title = details.get(hit.asin)?.title || hit.title;
-    const phrases = productTypePhrases(title);
+    const detail = details.get(hit.asin);
+    const title = detail?.title || hit.title;
+    /**
+     * An ASIN search has no keyword, so the phrases come from the product's
+     * own title.
+     *
+     * Two sources are used and they are alternated, because each covers the
+     * other's blind spot. The type-word pairs name the product best ("tv
+     * backlight"), while the words at the end of the title catch the
+     * products whose type is not in the word list ("wireless mouse"). Taking
+     * all four from the first source used to push the second source out
+     * completely, and those listings ended up with no quote at all.
+     */
+    const phrases = isAsinSearch
+      ? interleave(
+          productTypePhrases(title),
+          titleSearchPhrases(title, detail?.brand).map((phrase) => ({
+            phrase,
+            specific: true,
+          })),
+        ).slice(0, 4)
+      : productTypePhrases(title);
     if (!phrases.length) continue;
     productPhrases.set(hit.asin, phrases);
   }
@@ -667,9 +855,11 @@ export async function buildOpportunities(
   let lookups = 0;
   /**
    * Overall time budget for the phrase lookups. A slow supplier site should
-   * not keep the user waiting after the core results are already known.
+   * not keep the user waiting after the core results are already known, and
+   * the budget is shared with the rest of the search so the whole request
+   * stays inside the time the hosting proxy is willing to wait for.
    */
-  const phraseDeadline = Date.now() + 30000;
+  const phraseDeadline = deadline;
 
   /** Fetch a batch of phrases from the supplier site and cache the offers. */
   const fetchPhrases = async (keys: string[]) => {
@@ -689,7 +879,9 @@ export async function buildOpportunities(
       await Promise.all(
         chunk.map(async (key) => {
           try {
-            const result = await searchWholesale(key);
+            const result = await searchWholesale(key, {
+              deadlineMs: Math.max(1000, phraseDeadline - Date.now()),
+            });
             phraseOffers.set(key, result.offers);
           } catch {
             /** A failed phrase lookup simply leaves that product without quotes. */
@@ -754,6 +946,8 @@ export async function buildOpportunities(
     quotes.set(item.hit.asin, resolveQuote(item.hit.asin, title, item.price));
   }
   for (let round = 0; round < 4; round += 1) {
+    /** The time budget is spent, so the extra lookups stop here. */
+    if (Date.now() > deadline) break;
     const extra: string[] = [];
     for (const item of pending) {
       const asin = item.hit.asin;
@@ -771,6 +965,17 @@ export async function buildOpportunities(
       quotes.set(asin, resolveQuote(asin, title, item.price));
     }
   }
+
+  /**
+   * The number of live quotes that were seen.
+   *
+   * An ASIN search has no keyword, so its quotes come from the product
+   * titles. Those phrase pools count as well, otherwise a search by ASIN
+   * would always report zero quotes even when it found some.
+   */
+  const quoteCount =
+    wholesaleOffers.length +
+    [...phraseOffers.values()].reduce((total, list) => total + list.length, 0);
 
   const peerMedian = median(
     staged.map((s) => s.units).filter((u) => u > 0),
@@ -809,10 +1014,19 @@ export async function buildOpportunities(
     const matchedPlausibly = quote.offer !== null;
     const wholesaleLow = quote.low;
     const wholesaleHigh = quote.high;
+    /**
+     * The phrase the quote was actually searched for. It is used for the
+     * supplier link when the offer itself has no address, because the keyword
+     * pool is empty for an ASIN search.
+     */
+    const quotePhrase =
+      quote.offer?.phrase ??
+      productPhrases.get(hit.asin)?.[0]?.phrase ??
+      '';
     const wholesaleSource = matchedPlausibly
       ? (quote.offer?.url ??
         `https://www.made-in-china.com/products-search/hot-china-products/${slugify(
-          keyword,
+          quotePhrase || title,
         )}.html`)
       : `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(
           title,
@@ -826,11 +1040,16 @@ export async function buildOpportunities(
     const reviewCount = detail?.reviewCount ?? 0;
     const weightKnown = detail?.weightKg != null;
     const weightKg = detail?.weightKg ?? 0.5;
+    /**
+     * The niche a listing belongs to. A keyword search names it directly,
+     * while an ASIN search uses the product type taken from the title.
+     */
+    const niche = keyword || quotePhrase || 'Amazon listing';
 
     opportunities.push({
       id: hit.asin,
       asin: hit.asin,
-      niche: keyword,
+      niche,
       title: detail?.title || hit.title,
       brand: detail?.brand || guessBrand(detail?.title || hit.title),
       category: cleanCategory(detail?.bsrCategory, 'Marketplace'),
@@ -843,7 +1062,7 @@ export async function buildOpportunities(
        */
       supplier: matchedPlausibly ? 'Made-in-China' : 'Alibaba / 1688',
       supplierSearchUrl: `https://www.alibaba.com/trade/search?SearchText=${encodeURIComponent(
-        keyword,
+        keyword || quotePhrase || title,
       )}`,
       supplierOfferUrl: matchedPlausibly ? (quote.offer?.url ?? null) : null,
       supplierCompany: matchedPlausibly ? (quote.offer?.company ?? null) : null,
@@ -876,7 +1095,7 @@ export async function buildOpportunities(
         detail,
         units,
         estimated,
-        wholesaleOffers.length,
+        quoteCount,
         matchedPlausibly ? quote.offer : null,
         trendBasis,
         detail?.boughtText ?? hit.boughtText,
@@ -901,7 +1120,7 @@ export async function buildOpportunities(
     opportunities: opportunities.slice(0, limit),
     keyword,
     totalSearchResults: totalResults,
-    wholesaleOfferCount: wholesaleOffers.length,
+    wholesaleOfferCount: quoteCount,
     errors,
     fetchedAt,
     degraded,

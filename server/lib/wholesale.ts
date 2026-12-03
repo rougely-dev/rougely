@@ -30,10 +30,18 @@ export type WholesaleResult = {
 const MIC_BASE =
   'https://www.made-in-china.com/products-search/hot-china-products';
 
+/**
+ * Turns a keyword into the slug the supplier site uses for its pages.
+ *
+ * An empty keyword has no page to look up, so it returns an empty string
+ * rather than throwing. A search by ASIN arrives without a keyword, and the
+ * quote pool for it is built from the product's own title instead.
+ */
 export function slugify(keyword: string) {
   return keyword
     .trim()
     .split(/\s+/)
+    .filter(Boolean)
     .map((word) => word[0].toUpperCase() + word.slice(1))
     .join('_')
     .replace(/[^\w-]/g, '');
@@ -82,10 +90,36 @@ function median(values: number[]): number | null {
 
 export async function searchWholesale(
   keyword: string,
+  options: { deadlineMs?: number } = {},
 ): Promise<WholesaleResult> {
   const slug = slugify(keyword);
+  /**
+   * There is no page to look up without a keyword. This happens for an ASIN
+   * search, where the quote pool is built from the product's own title
+   * instead. Returning no offers is honest, and it keeps the whole search
+   * working rather than failing on an empty string.
+   */
+  if (!slug) {
+    return {
+      keyword,
+      offers: [],
+      medianLow: null,
+      medianHigh: null,
+      source: 'made-in-china',
+      sourceLabel: 'Made-in-China',
+    };
+  }
   const url = `${MIC_BASE}/${slug}.html`;
-  const html = await fetchHtml(url, 12000, 2, SIMPLE_HEADERS);
+  /**
+   * The time budget for this lookup.
+   *
+   * The supplier site is slow at times, so the request only gets the time
+   * that is left in the search budget. The budget is handed to the fetch as
+   * well, so the retries and the pauses between them cannot overrun it.
+   */
+  const budget = Math.max(1000, options.deadlineMs ?? 12000);
+  const timeoutMs = Math.min(12000, Math.max(1500, Math.floor(budget / 2)));
+  const html = await fetchHtml(url, timeoutMs, 2, SIMPLE_HEADERS, budget);
   const offers = parseMicPage(html);
   const lows = offers.map((o) => o.low);
   const highs = offers.map((o) => o.high);
@@ -97,6 +131,107 @@ export async function searchWholesale(
     source: 'made-in-china',
     sourceLabel: 'Made-in-China',
   };
+}
+
+/**
+ * Words that never describe the product itself, so they are dropped when a
+ * search phrase is built from a product title.
+ */
+const TITLE_STOP_WORDS = new Set([
+  'with',
+  'for',
+  'and',
+  'the',
+  'from',
+  'your',
+  'pack',
+  'set',
+  'pcs',
+  'piece',
+  'pieces',
+  'count',
+  'inch',
+  'inches',
+  'size',
+  'new',
+  'premium',
+  'portable',
+  'rechargeable',
+  'waterproof',
+  'adjustable',
+  'upgraded',
+  'large',
+  'small',
+  'black',
+  'white',
+  'blue',
+  'red',
+  'green',
+  'gray',
+  'grey',
+  'pink',
+  'yellow',
+  'clear',
+  'free',
+  'shipping',
+  'oem',
+  'custom',
+  'customized',
+  'personalized',
+  'qty',
+]);
+
+/**
+ * Builds supplier search phrases from an Amazon product title.
+ *
+ * A search by ASIN has no keyword, so the quote pool has to come from the
+ * product's own title. Supplier pages are indexed by product type, and that
+ * type is usually named at the end of the title ("... Dog Slow Feeder"), so
+ * the trailing words are tried first and the leading product words after the
+ * brand as a fallback.
+ *
+ * These phrases come from the listing itself, so they are scoped to exactly
+ * this kind of product and are treated as specific quotes.
+ */
+export function titleSearchPhrases(
+  title: string,
+  brand?: string | null,
+): string[] {
+  const brandWords = new Set(
+    (brand ?? '')
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter(Boolean),
+  );
+  const allWords = title
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length > 2 && !TITLE_STOP_WORDS.has(w))
+    .filter((w) => !brandWords.has(w));
+  /**
+   * Model numbers, capacities and measurements are noise in a supplier
+   * search, so they are dropped. "10000 Portable Charger" is a power bank,
+   * not a "10000 charger". When nothing is left after dropping them, the
+   * original words are used, because a phrase is still better than none.
+   */
+  const withoutNumbers = allWords.filter((w) => !/\d/.test(w));
+  const words = withoutNumbers.length >= 2 ? withoutNumbers : allWords;
+  if (words.length < 2) return [];
+
+  const phrases: string[] = [];
+  const push = (phrase: string) => {
+    const cleaned = phrase.trim();
+    if (cleaned.length < 5) return;
+    if (!phrases.includes(cleaned)) phrases.push(cleaned);
+  };
+
+  /** The last two content words, then the last three. */
+  push(`${words[words.length - 2]} ${words[words.length - 1]}`);
+  push(words.slice(-3).join(' '));
+  /** The first two content words, which often name the type as well. */
+  push(`${words[0]} ${words[1]}`);
+
+  return phrases.slice(0, 3);
 }
 
 export type ProductTypePhrase = {
@@ -200,8 +335,17 @@ export function productTypePhrases(title: string): ProductTypePhrase[] {
     }
   };
 
+  /**
+   * Words that say how many of something there are. They name the amount and
+   * not the product, so a pair that starts with one of them is not a product
+   * type. "2-Pack Slow Feeder" would otherwise become the phrase
+   * "pack slow", which is not a thing anyone sells.
+   */
+  const QUANTITY_WORDS = new Set(['pack', 'set', 'kit', 'piece', 'pcs', 'count']);
+
   /** The two type words closest together in the title read as a phrase. */
   for (let i = 0; i < typeWords.length - 1; i += 1) {
+    if (QUANTITY_WORDS.has(typeWords[i])) continue;
     push(typeWords[i], typeWords[i + 1]);
   }
   /**

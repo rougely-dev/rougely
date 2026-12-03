@@ -56,6 +56,7 @@ export async function fetchBoard(signal?: AbortSignal): Promise<BoardResponse> {
 export async function fetchOpportunities(params: {
   keyword?: string;
   asins?: string[];
+  urls?: string[];
   limit?: number;
   signal?: AbortSignal;
 }): Promise<OpportunityResponse> {
@@ -63,6 +64,7 @@ export async function fetchOpportunities(params: {
     apiUrl({
       keyword: params.keyword,
       asins: params.asins?.join(','),
+      urls: params.urls?.join(','),
       limit: params.limit,
     }),
     { signal: params.signal },

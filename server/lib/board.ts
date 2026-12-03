@@ -9,6 +9,8 @@
  * its results are already on the board, and the rest are added as they land.
  */
 import { buildOpportunities } from './pipeline';
+import { waitForUserSearch } from './scrapeSlot';
+import { isRateLimited } from './session';
 import { pruneHistory } from './rankHistory';
 import { desc } from 'drizzle-orm';
 import { getDb } from '../db/client';
@@ -195,7 +197,36 @@ async function build() {
   try {
     for (const keyword of BOARD_KEYWORDS) {
       try {
-        const result = await buildOpportunities(keyword, { limit: PER_KEYWORD });
+        /**
+         * Amazon is refusing this server right now. Building the rest of the
+         * board would only make the block longer, so the build stops and
+         * keeps the listings it already has.
+         */
+        if (isRateLimited()) {
+          errors.push(
+            'Amazon is rate-limiting requests right now, so the board keeps its previous listings and will refresh shortly.',
+          );
+          break;
+        }
+        /**
+         * A person is waiting on the board build. Amazon's request allowance is
+         * shared, so the board stands aside until the search is done.
+         */
+        const clear = await waitForUserSearch(30000);
+        if (!clear) {
+          errors.push('The live board is waiting for a search to finish.');
+          continue;
+        }
+        /**
+         * The board is built in the background, so it is given a longer
+         * budget than a search. It still has one, because a single slow
+         * niche would otherwise hold up every niche behind it.
+         */
+        const result = await buildOpportunities(keyword, {
+          limit: PER_KEYWORD,
+          deadlineMs: 40000,
+          yieldToUserSearch: true,
+        });
         /**
          * When the keyword search failed, the results came from the generic
          * Best Sellers list, which is the same for every niche. Publishing

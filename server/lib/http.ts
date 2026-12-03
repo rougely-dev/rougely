@@ -1,3 +1,5 @@
+import { expired, remaining, sleepWithin } from './deadline';
+
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
 
@@ -44,6 +46,21 @@ export function isBlockedPage(html: string): boolean {
 }
 
 /**
+ * True when Amazon answered with its block page.
+ *
+ * When a server sends too many requests, Amazon answers with a tiny page
+ * that redirects the browser to an error screen. That page arrives with a 200
+ * as well as with a 503, so the status alone does not say what happened.
+ */
+export function isThrottleRedirect(html: string): boolean {
+  if (html.length > 1200) return false;
+  return (
+    html.includes('window.location.replace("https://www.amazon.com/error/') ||
+    (html.includes('http-equiv="refresh"') && html.includes('/error/500'))
+  );
+}
+
+/**
  * Raised when Amazon answers with a robot check page instead of real content.
  * The message is intentionally short and human readable, because it is shown
  * to the user in the app.
@@ -68,16 +85,49 @@ export class AmazonThrottledError extends Error {
   }
 }
 
+/**
+ * Raised when Amazon refuses a request because the address is sending too
+ * many requests.
+ *
+ * This is different from a blocked page. A blocked page is about the shape
+ * of the address, so another shape works. A throttled answer is about the
+ * address doing too much, so every shape fails the same way. Trying the
+ * other shapes after a 503 only makes the throttle worse, and it used to be
+ * the reason one search took a minute and several seconds.
+ */
+export class AmazonRateLimitedError extends Error {
+  status: number;
+  constructor(status = 503) {
+    super(
+      'Amazon is rate-limiting requests from this server right now. Please try again in a minute.',
+    );
+    this.name = 'AmazonRateLimitedError';
+    this.status = status;
+  }
+}
+
 export async function fetchHtml(
   url: string,
   timeoutMs = 15000,
   attempts = 4,
   headers: Record<string, string> = AMAZON_HEADERS,
+  deadlineMs?: number,
 ): Promise<string> {
   let lastError: unknown;
+  /**
+   * The time budget for this page.
+   *
+   * The retries and the pauses between them are what made a single page
+   * able to take a minute, so both of them stop once the budget is spent.
+   */
+  const deadline = Date.now() + (deadlineMs ?? timeoutMs * attempts + 5000);
   for (let attempt = 0; attempt < attempts; attempt++) {
+    if (expired(deadline)) break;
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const timer = setTimeout(
+      () => controller.abort(),
+      Math.min(timeoutMs, Math.max(1000, remaining(deadline))),
+    );
     try {
       const res = await fetch(url, {
         headers,
@@ -105,11 +155,9 @@ export async function fetchHtml(
     }
     /**
      * Back off for longer on every attempt, because the limiter looks at how
-     * recently the page was asked for.
+     * recently the page was asked for. The pause never runs past the budget.
      */
-    await new Promise((r) =>
-      setTimeout(r, 1200 * 2 ** attempt + Math.random() * 900),
-    );
+    await sleepWithin(1200 * 2 ** attempt + Math.random() * 900, deadline);
   }
   throw lastError instanceof Error
     ? lastError

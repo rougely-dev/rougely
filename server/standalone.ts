@@ -13,6 +13,7 @@ import { join, extname, normalize } from 'node:path';
 import { getOpportunities } from './lib/live.js';
 import { getBoard, warmBoard, boardStorage } from './lib/board.js';
 import { historyStats } from './lib/rankHistory.js';
+import { resolveAsinFromUrl } from './lib/amazon.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = join(process.cwd(), 'dist');
@@ -108,12 +109,13 @@ async function serveStatic(pathname: string): Promise<Response> {
 async function handleApi(url: URL): Promise<Response> {
   const keyword = (url.searchParams.get('keyword') || '').trim();
   const asinParam = (url.searchParams.get('asins') || '').trim();
+  const urlParam = (url.searchParams.get('urls') || '').trim();
   const limit = Math.min(
     30,
     Math.max(1, Number(url.searchParams.get('limit') || 10) || 10),
   );
 
-  if (!keyword && !asinParam) {
+  if (!keyword && !asinParam && !urlParam) {
     return Response.json(
       { error: 'Provide a keyword or asins parameter.' },
       { status: 400 },
@@ -127,7 +129,27 @@ async function handleApi(url: URL): Promise<Response> {
         .filter((a) => /^[A-Z0-9]{10}$/.test(a))
     : undefined;
 
-  const result = await getOpportunities({ keyword, asins, limit });
+  /**
+   * A pasted Amazon link can be a short link, which does not contain the
+   * product ID. Those links are opened here to find out which product they
+   * point at, so the same search works for every kind of link.
+   */
+  const resolved: string[] = [];
+  for (const link of urlParam.split(',').map((l) => l.trim()).filter(Boolean)) {
+    const found = await resolveAsinFromUrl(link);
+    if (found && !resolved.includes(found)) resolved.push(found);
+  }
+
+  const allAsins =
+    resolved.length || asins?.length
+      ? [...(asins ?? []), ...resolved]
+      : undefined;
+
+  const result = await getOpportunities({
+    keyword,
+    asins: allAsins,
+    limit,
+  });
   return new Response(result.body, {
     status: result.status,
     headers: {
