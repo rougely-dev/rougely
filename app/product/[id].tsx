@@ -19,13 +19,14 @@ import {
   TrendingUp,
   TrendingDown,
   Minus,
+  PackageSearch,
 } from 'lucide-react-native';
 import { calculateRoi, money, compactNumber } from '@/lib/roi';
 import { momentumLabel } from '@/data/products';
 import { useApp } from '@/lib/store';
-import { radius, space } from '@/constants/theme';
+import { radius, space, type } from '@/constants/theme';
 import { RoiBadge } from '@/components/OpportunityCard';
-import { Card, Pill, SectionTitle, Button } from '@/components/ui';
+import { Card, Pill, SectionTitle, Button, EmptyState } from '@/components/ui';
 
 export default function ProductDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -43,24 +44,25 @@ export default function ProductDetailScreen() {
 
   if (!product || !roi) {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.bg, padding: space.xl }}>
-        <Text style={{ color: colors.text, fontSize: 16, fontWeight: '700' }}>
-          Product not in your live results
-        </Text>
-        <Text
-          style={{
-            color: colors.textMuted,
-            fontSize: 13,
-            lineHeight: 19,
-            marginTop: 8,
-          }}
-        >
-          This listing is not in the current result set. Run a live search for it
-          first, or go back and pick a product from the results.
-        </Text>
-        <Pressable onPress={() => router.back()} style={{ marginTop: 12 }}>
-          <Text style={{ color: colors.accentText, fontWeight: '700' }}>Go back</Text>
-        </Pressable>
+      <View style={{ flex: 1, backgroundColor: colors.bg }}>
+        <EmptyState
+          title="Product not in your live results"
+          icon={<PackageSearch size={26} color={colors.accentText} />}
+          body="This listing is not in the current result set. Run a live search for it first, or go back and pick a product from the results."
+          action={
+            <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap', justifyContent: 'center' }}>
+              <Button
+                label="Go back"
+                variant="outline"
+                onPress={() => router.back()}
+              />
+              <Button
+                label="Browse opportunities"
+                onPress={() => router.push('/(tabs)')}
+              />
+            </View>
+          }
+        />
       </View>
     );
   }
@@ -153,7 +155,7 @@ export default function ProductDetailScreen() {
         style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}
       >
         <ArrowLeft size={16} color={colors.textMuted} />
-        <Text style={{ color: colors.textMuted, fontSize: 13, fontWeight: '700' }}>
+        <Text style={{ color: colors.textMuted, ...type.caption, fontWeight: '700' }}>
           Back to results
         </Text>
       </Pressable>
@@ -168,10 +170,17 @@ export default function ProductDetailScreen() {
             ]}
           />
           <View style={{ flex: 1, gap: space.sm }}>
-            <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '700' }}>
+            <Text
+              style={{
+                color: colors.textMuted,
+                ...type.overline,
+                fontWeight: '700',
+                letterSpacing: 0.4,
+              }}
+            >
               {product.brand} · {product.category} · ASIN {product.asin}
             </Text>
-            <Text style={{ color: colors.text, fontSize: 22, fontWeight: '800', lineHeight: 28 }}>
+            <Text style={{ color: colors.text, ...type.title, fontWeight: '800' }}>
               {product.title}
             </Text>
             <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 6 }}>
@@ -207,7 +216,7 @@ export default function ProductDetailScreen() {
                 <Pill key={t} label={t} tone="accent" />
               ))}
             </View>
-            <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>
+            <Text style={{ color: colors.textMuted, ...type.small }}>
               {product.notes}
             </Text>
           </View>
@@ -253,10 +262,15 @@ export default function ProductDetailScreen() {
           <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: space.lg }}>
             {stats.map((s) => (
               <View key={s.label} style={{ minWidth: 110, gap: 2 }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                <Text
+                  style={{
+                    ...type.overline,
+                    color: colors.textMuted,
+                  }}
+                >
                   {s.label.toUpperCase()}
                 </Text>
-                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                <Text style={{ ...type.section, fontWeight: '800', color: colors.text }}>
                   {s.value}
                 </Text>
               </View>
@@ -310,20 +324,22 @@ export default function ProductDetailScreen() {
                 borderTopColor: colors.border,
               }}
             >
-              <Text style={{ color: colors.textMuted, fontSize: 13 }}>{b.label}</Text>
-              <Text style={{ color: b.tone, fontSize: 13, fontWeight: '700' }}>
+              <Text style={{ color: colors.textMuted, ...type.small }}>
+                {b.label}
+              </Text>
+              <Text style={{ color: b.tone, ...type.small, fontWeight: '700' }}>
                 {b.value}
               </Text>
             </View>
           ))}
           {thinMargin ? (
-            <Text style={{ color: colors.warnText, fontSize: 12, fontWeight: '700' }}>
+            <Text style={{ color: colors.warnText, ...type.caption, fontWeight: '700' }}>
               Net margin {Math.round(roi.marginPct)}% is below your target of{' '}
               {assumptions.targetMarginPct}%.
             </Text>
           ) : null}
           {!product.weightKnown ? (
-            <Text style={{ color: colors.textMuted, fontSize: 12 }}>
+            <Text style={{ color: colors.textMuted, ...type.caption }}>
               Weight is not listed on this Amazon page, so shipping and FBA
               fees use a 0.5 kg assumption. Adjust the defaults in Assumptions.
             </Text>
@@ -337,34 +353,34 @@ export default function ProductDetailScreen() {
           <>
             <View style={{ flexDirection: 'row', gap: space.lg, flexWrap: 'wrap' }}>
               <View style={{ gap: 2 }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                <Text style={{ ...type.overline, color: colors.textMuted }}>
                   QUOTE RANGE
                 </Text>
-                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                <Text style={{ ...type.section, fontWeight: '800', color: colors.text }}>
                   {money(product.wholesaleLow)} – {money(product.wholesaleHigh)}
                 </Text>
               </View>
               <View style={{ gap: 2 }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                <Text style={{ ...type.overline, color: colors.textMuted }}>
                   SUPPLIER
                 </Text>
-                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                <Text style={{ ...type.section, fontWeight: '800', color: colors.text }}>
                   {product.supplierCompany || 'Chinese supplier'}
                 </Text>
               </View>
               <View style={{ gap: 2 }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                <Text style={{ ...type.overline, color: colors.textMuted }}>
                   MIN. ORDER
                 </Text>
-                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                <Text style={{ ...type.section, fontWeight: '800', color: colors.text }}>
                   {product.supplierMoq || 'n/a'}
                 </Text>
               </View>
               <View style={{ gap: 2 }}>
-                <Text style={{ fontSize: 10, fontWeight: '700', letterSpacing: 0.4, color: colors.textMuted }}>
+                <Text style={{ ...type.overline, color: colors.textMuted }}>
                   UNIT WEIGHT
                 </Text>
-                <Text style={{ fontSize: 17, fontWeight: '800', color: colors.text }}>
+                <Text style={{ ...type.section, fontWeight: '800', color: colors.text }}>
                   {product.weightKnown ? `${product.weightKg} kg` : 'n/a'}
                 </Text>
               </View>
@@ -390,7 +406,7 @@ export default function ProductDetailScreen() {
           </>
         ) : (
           <>
-            <Text style={{ color: colors.textMuted, fontSize: 13, lineHeight: 19 }}>
+            <Text style={{ color: colors.textMuted, ...type.small }}>
               No verified wholesale quote matched this listing yet, so ROI and
               profit are hidden rather than guessed. Use the supplier link below
               to price it yourself, then enter the landed cost in Assumptions.
