@@ -16,9 +16,10 @@ name: Publish snapshot
 
 on:
   schedule:
-    # Hourly, a few minutes past the hour. The board itself refreshes every
-    # half hour, so an hourly snapshot is enough.
-    - cron: '17 * * * *'
+    # Every ten minutes, a couple of minutes after the keep-alive ping. The
+    # board itself refreshes every half hour, so this keeps the published
+    # snapshot close to the live data.
+    - cron: '3,13,23,33,43,53 * * * *'
   workflow_dispatch:
 
 permissions:
