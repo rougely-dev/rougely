@@ -18,6 +18,13 @@ on:
     # minutes under load, which is harmless for this purpose.
     - cron: '*/10 * * * *'
   workflow_dispatch:
+  push:
+    # Every push to the main branch publishes the snapshot as well. The
+    # scheduler on a free account can skip or delay runs for a long time, and
+    # a push always fires, so this keeps the published snapshot fresh after
+    # each deploy.
+    branches:
+      - main
 
 permissions:
   contents: write
