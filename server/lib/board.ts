@@ -10,7 +10,7 @@
  */
 import { buildOpportunities } from './pipeline';
 import { waitForUserSearch } from './scrapeSlot';
-import { isRateLimited, requestAllowanceSpent } from './session';
+import { isRateLimited, rateLimitRemainingMs, requestAllowanceSpent } from './session';
 import { readCachedScrape, writeCachedScrape } from './live';
 import { readRemoteBoard } from './snapshot';
 import { runInBackground } from './workContext';
@@ -222,6 +222,42 @@ async function build() {
   } finally {
     building = false;
   }
+  scheduleRetry();
+}
+
+/**
+ * How long the board waits before it is rebuilt when nothing went wrong.
+ */
+const BOARD_RETRY_MS = 30 * 60 * 1000;
+
+/** The longest the board waits before it tries again. */
+const MAX_RETRY_WAIT_MS = 25 * 60 * 1000;
+
+/** The timer for the next board build. */
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Schedules the next board build.
+ *
+ * A board that was stopped by an Amazon block is rebuilt once the block has
+ * passed, rather than waiting for a visitor to ask for it. Without this the
+ * site stayed empty until somebody opened the page, because the free tier
+ * sleeps the machine when nobody is looking at it.
+ */
+function scheduleRetry() {
+  if (retryTimer) return;
+  const wait = isRateLimited()
+    ? rateLimitRemainingMs() + 5000
+    : BOARD_RETRY_MS;
+  const timer = setTimeout(() => {
+    retryTimer = null;
+    void build();
+  }, Math.min(wait, MAX_RETRY_WAIT_MS));
+  /**
+   * The timer must not hold the process open on its own.
+   */
+  (timer as unknown as { unref?: () => void }).unref?.();
+  retryTimer = timer;
 }
 
 /**
@@ -431,6 +467,31 @@ async function buildBoard() {
          * fallback, which is not really a set of niches.
          */
         keywords: finalList.length ? allNiches : [],
+        partial: false,
+      };
+      writeDisk(snapshot);
+      await writeDatabase(snapshot);
+    } else {
+      /**
+       * The build never got as far as publishing anything, because Amazon
+       * refused the very first request. The listings from before the build
+       * are kept, and the reason is shown, so the page is never blank and the
+       * visitor knows the data is a little old.
+       *
+       * Without this the board stayed empty until somebody triggered a build
+       * that Amazon allowed, which on a quiet site could be a long time.
+       */
+      const kept = previous?.opportunities ?? [];
+      snapshot = {
+        ...(previous ?? emptySnapshot()),
+        opportunities: kept,
+        keywords: previous?.keywords ?? [],
+        errors: errors.length
+          ? errors.slice(-8)
+          : [
+              'Amazon is not answering the server right now, so the board is showing the listings it already had. It refreshes shortly.',
+            ],
+        fetchedAt: previous?.fetchedAt ?? new Date().toISOString(),
         partial: false,
       };
       writeDisk(snapshot);

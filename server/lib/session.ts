@@ -75,9 +75,36 @@ const RATE_LIMIT_MAX_COOLDOWN_MS = 20 * 60 * 1000;
 /** How many times in a row Amazon has refused the server. */
 let rateLimitStreak = 0;
 
+/**
+ * When the server was last refused.
+ *
+ * A refusal only counts towards the escalating pause when it comes soon after
+ * the previous one. A server that has been quiet for a while and is refused
+ * once has simply hit a fresh block, and it should start from the short
+ * pause again rather than inherit a long one from an earlier burst.
+ */
+let lastRateLimitAt = 0;
+
+/**
+ * How long a refusal has to follow the previous one to count towards the
+ * escalating pause.
+ */
+const RATE_LIMIT_STREAK_WINDOW_MS = 10 * 60 * 1000;
+
 /** True while the server is waiting out an Amazon block. */
 export function isRateLimited(): boolean {
   return Date.now() < rateLimitedUntil;
+}
+
+/**
+ * How much of the pause is left, in milliseconds.
+ *
+ * The board uses this to work out when it is worth trying again, so a server
+ * that is blocked waits for the block to pass instead of asking again and
+ * making it longer.
+ */
+export function rateLimitRemainingMs(): number {
+  return Math.max(0, rateLimitedUntil - Date.now());
 }
 
 /**
@@ -87,6 +114,15 @@ export function isRateLimited(): boolean {
  * refused stops asking and lets the block pass instead of extending it.
  */
 export function noteRateLimited() {
+  /**
+   * A refusal that comes a long time after the previous one starts a new
+   * streak. The server was quiet in between, so it was not the burst that
+   * caused the block, and it should not pay for the earlier ones.
+   */
+  if (Date.now() - lastRateLimitAt > RATE_LIMIT_STREAK_WINDOW_MS) {
+    rateLimitStreak = 0;
+  }
+  lastRateLimitAt = Date.now();
   rateLimitStreak += 1;
   const cooldown = Math.min(
     RATE_LIMIT_COOLDOWN_MS * 2 ** (rateLimitStreak - 1),
@@ -101,6 +137,7 @@ export function noteRateLimited() {
  */
 export function noteRequestSucceeded() {
   rateLimitStreak = 0;
+  lastRateLimitAt = 0;
 }
 
 /**
