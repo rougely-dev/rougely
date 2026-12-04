@@ -5,8 +5,12 @@ name: Keep Rougely awake
 # and the live scrape restarts. Pinging the health endpoint on a schedule keeps
 # the service warm so the dashboard is ready immediately.
 #
-# The endpoint is public, so this workflow needs no secrets and no permissions.
-# Scheduled workflows run for free on public repositories.
+# The same run also publishes the live board and rank history to the
+# `data-snapshots` branch, so the site comes back with the same listings and
+# trends after a deploy even when the host wipes the disk.
+#
+# The endpoint is public, so this workflow needs no secret. Scheduled workflows
+# run for free on public repositories.
 
 on:
   schedule:
@@ -14,6 +18,9 @@ on:
     # minutes under load, which is harmless for this purpose.
     - cron: '*/10 * * * *'
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   ping:
@@ -35,3 +42,67 @@ jobs:
           done
           echo "Service did not respond with 200."
           exit 1
+
+  publish:
+    name: Publish the live snapshot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read the live board and history
+        id: read
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/snapshot
+          curl -sSL --max-time 120 --retry 4 --retry-delay 15 \
+            https://rougely.onrender.com/api/snapshot -o /tmp/snapshot/snapshot.json || true
+          node -e '
+            const fs = require("fs");
+            const zlib = require("zlib");
+            let raw;
+            try {
+              raw = JSON.parse(fs.readFileSync("/tmp/snapshot/snapshot.json", "utf8"));
+            } catch (error) {
+              console.log(
+                "The live endpoint did not return JSON, so the site is still running an older build. The published snapshot is left untouched.",
+              );
+              process.exit(0);
+            }
+            const board = raw && raw.board;
+            const history = Array.isArray(raw && raw.history) ? raw.history : [];
+            if (!board || !Array.isArray(board.opportunities) || !board.opportunities.length) {
+              console.log(
+                "The live snapshot has no board yet, so the published snapshot is left untouched.",
+              );
+              process.exit(0);
+            }
+            const write = (name, value) =>
+              fs.writeFileSync(
+                `/tmp/snapshot/${name}.json.gz`,
+                zlib.gzipSync(Buffer.from(JSON.stringify(value), "utf8"), { level: 9 }),
+              );
+            write("board", board);
+            write("history", history);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "ready=1\n");
+            console.log(
+              `board: ${board.opportunities.length} listings, history: ${history.length} observations`,
+            );
+          '
+
+      - name: Commit the snapshot
+        if: steps.read.outputs.ready == '1'
+        run: |
+          set -euo pipefail
+          git config user.name "Rougely Bot"
+          git config user.email "bot@rougely.dev"
+          # The branch only ever holds the snapshot, so it is rebuilt from
+          # scratch each time. That keeps the branch small no matter how often
+          # it is published.
+          git checkout --orphan data-snapshots
+          git rm -rf --cached . >/dev/null 2>&1 || true
+          find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} +
+          mkdir -p data
+          cp /tmp/snapshot/board.json.gz /tmp/snapshot/history.json.gz data/
+          git add -f data/board.json.gz data/history.json.gz
+          git commit -m "Publish the live board and rank history"
+          git push origin HEAD:refs/heads/data-snapshots --force
