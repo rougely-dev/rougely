@@ -153,3 +153,38 @@ last successful result when a scrape fails, so the dashboard is never empty.
 
 If the data ever stops updating, that is almost always Amazon throttling the
 host's IP address rather than a bug in the app.
+
+Three things keep the scraper inside Amazon's allowance:
+
+- **A session cookie.** Amazon answers a request that has no session with an
+  error page, which looks exactly like a rate limit. `ensureSession()` sets
+  the session up once and shares it.
+- **A gap between requests.** Amazon counts requests per address, so
+  `MIN_REQUEST_GAP_MS` in `server/lib/session.ts` keeps at least 700 ms
+  between two requests.
+- **A pause after a refusal.** When Amazon refuses a request, the server
+  waits 90 seconds instead of trying again, because retrying only makes the
+  block longer.
+
+## If a push does not reach the live site
+
+The site is built from GitHub, so a push only goes live after Render builds
+it. Sometimes it does not pick the push up on its own.
+
+Check from the phone:
+
+1. Open [github.com/rougely-dev/rougely](https://github.com/rougely-dev/rougely)
+   and confirm the newest commit is on **both** `main` and `master`.
+   `scripts/push-to-github.sh` pushes to both, because the Render service has
+   watched `master` as well as `main`.
+2. Open [dashboard.render.com](https://dashboard.render.com) and tap the
+   **rougely** service.
+3. Tap **Manual Deploy** → **Deploy latest commit**.
+
+To check which build is running, open:
+
+```
+https://rougely.onrender.com/api/opportunities?asins=B0CHS2BGHY
+```
+
+A build that is up to date has no `toUpperCase` error in the `errors` list.

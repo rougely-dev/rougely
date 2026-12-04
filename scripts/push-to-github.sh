@@ -44,5 +44,14 @@ fi
 echo "==> pushing to main"
 git push origin HEAD:refs/heads/main
 
+# The Render service was watching "master" rather than "main" for a while, so
+# a push to "main" alone left production on the old build without any sign of
+# it. Both branches are updated now, so whichever one the service watches, it
+# sees the new commit.
+echo "==> pushing to master"
+git push origin HEAD:refs/heads/master
+
 echo
 echo "done. Render auto-deploys the new commit."
+echo "if the site still runs the old build, open the Render service on your"
+echo "phone and tap Manual Deploy -> Deploy latest commit."
