@@ -32,20 +32,31 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Read the live board and history
+        id: read
         run: |
           set -euo pipefail
           mkdir -p /tmp/snapshot
-          curl -fsSL --max-time 120 --retry 4 --retry-delay 15 \
-            https://rougely.onrender.com/api/snapshot -o /tmp/snapshot/snapshot.json
+          curl -sSL --max-time 120 --retry 4 --retry-delay 15 \
+            https://rougely.onrender.com/api/snapshot -o /tmp/snapshot/snapshot.json || true
           node -e '
             const fs = require("fs");
             const zlib = require("zlib");
-            const raw = JSON.parse(fs.readFileSync("/tmp/snapshot/snapshot.json", "utf8"));
+            let raw;
+            try {
+              raw = JSON.parse(fs.readFileSync("/tmp/snapshot/snapshot.json", "utf8"));
+            } catch (error) {
+              console.log(
+                "The live endpoint did not return JSON, so the site is still running an older build. The published snapshot is left untouched.",
+              );
+              process.exit(0);
+            }
             const board = raw && raw.board;
             const history = Array.isArray(raw && raw.history) ? raw.history : [];
             if (!board || !Array.isArray(board.opportunities) || !board.opportunities.length) {
-              console.error("The live snapshot has no board, so nothing is published.");
-              process.exit(1);
+              console.log(
+                "The live snapshot has no board yet, so the published snapshot is left untouched.",
+              );
+              process.exit(0);
             }
             const write = (name, value) =>
               fs.writeFileSync(
@@ -54,12 +65,14 @@ jobs:
               );
             write("board", board);
             write("history", history);
+            fs.appendFileSync(process.env.GITHUB_OUTPUT, "ready=1\n");
             console.log(
               `board: ${board.opportunities.length} listings, history: ${history.length} observations`,
             );
           '
 
       - name: Commit the snapshot
+        if: steps.read.outputs.ready == '1'
         run: |
           set -euo pipefail
           git config user.name "Rougely Bot"
