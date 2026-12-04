@@ -35,11 +35,17 @@ one you are happy to sign up for.
 | **Koyeb** | One free web service | Sleeps after 1 hour idle | `koyeb.yaml` is included. |
 | **Oracle Cloud** | Always-free VM | Always up | Most generous, but the signup needs a card. |
 
-## One thing to add on Render (do this from your phone)
+## One thing to add on Render (do this from your phone, optional)
 
-Render wipes the instance disk on every deploy. The rank history and the
-published board are therefore stored in Postgres, and that only happens when
-`DATABASE_URL` is set in the service environment.
+Render wipes the instance disk on every deploy. The published snapshot now
+covers that: an hourly GitHub Action commits the live board and the live rank
+history to the `data-snapshots` branch of the repository, and the server reads
+them back on a cold start. The site is therefore never empty after a deploy,
+and **no dashboard access is needed for that**.
+
+Adding `DATABASE_URL` is still worth it, because it makes the history
+continuous rather than published once an hour. It is the one remaining manual
+step:
 
 1. Open [dashboard.render.com](https://dashboard.render.com) on your phone and
    tap the **rougely** service.
@@ -67,12 +73,30 @@ its logs when `DATABASE_URL` is missing, so check the **Logs** tab.
 
 Do not paste the connection string into a chat window. It is a password.
 
+## How the published snapshot works
+
+- `.github/workflows/publish-snapshot.yml` runs every hour. It reads
+  `https://rougely.onrender.com/api/snapshot` and commits the result to the
+  `data-snapshots` branch as two gzipped files: `data/board.json.gz` and
+  `data/history.json.gz`.
+- `server/lib/snapshot.ts` reads those two files back. The server restores
+  them on start-up, before the background rebuild begins, so the board and the
+  trends are on screen immediately.
+- The snapshot holds live product data only. The repository is public and no
+  secret is involved anywhere in this flow, which is why it works without
+  touching the Render dashboard.
+
+To try it without the network, point the server at a copy of the snapshot:
+
+```bash
+SNAPSHOT_BASE_URL=http://localhost:8132 npm start
+```
+
 ## If the site loads but the board is empty
 
-The board is served from Postgres when `DATABASE_URL` is set, and from the
-instance disk otherwise. Render wipes the disk on every deploy, so without the
-variable the board restarts empty after each one and the server has to scrape
-all five niches from scratch.
+The board is served from Postgres when `DATABASE_URL` is set, from the instance
+disk otherwise, and from the published snapshot when neither has it. So the
+board should never be empty, and if it is, something else is wrong.
 
 Two messages mean different things:
 

@@ -81,6 +81,60 @@ export async function readHistory(): Promise<RankSnapshot[]> {
 }
 
 /**
+ * Restores the history that was published before the last deploy.
+ *
+ * The published snapshot holds the observations that were made while the
+ * previous instance was running. They are merged into whatever store is
+ * available, so "Rising" and "Falling" keep working after a deploy.
+ */
+export async function restorePublishedHistory(
+  entries: RankSnapshot[],
+): Promise<number> {
+  if (!entries.length) return 0;
+  const db = getDb();
+  if (db) {
+    try {
+      const rows = await db
+        .select({
+          asin: rankSnapshots.asin,
+          at: rankSnapshots.at,
+        })
+        .from(rankSnapshots)
+        .where(gte(rankSnapshots.at, new Date(0)));
+      const known = new Set(
+        rows.map((row) => `${row.asin}|${new Date(row.at).toISOString()}`),
+      );
+      const missing = entries.filter(
+        (entry) => !known.has(`${entry.asin}|${new Date(entry.at).toISOString()}`),
+      );
+      if (missing.length) {
+        await db.insert(rankSnapshots).values(
+          missing.map((entry) => ({
+            asin: entry.asin,
+            rank: Math.max(0, Math.round(entry.rank)),
+            units: Math.max(0, Math.round(entry.units)),
+            at: new Date(entry.at),
+          })),
+        );
+      }
+      return missing.length;
+    } catch {
+      /** Fall through to the file copy. */
+    }
+  }
+  const known = new Set(
+    readFileHistory().map(
+      (entry) => `${entry.asin}|${new Date(entry.at).toISOString()}`,
+    ),
+  );
+  const missing = entries.filter(
+    (entry) => !known.has(`${entry.asin}|${new Date(entry.at).toISOString()}`),
+  );
+  appendFileHistory(missing);
+  return missing.length;
+}
+
+/**
  * Stores new snapshots.
  *
  * Writes are best-effort: if the database is unreachable the file copy is

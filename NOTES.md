@@ -45,6 +45,37 @@ Two supporting changes:
   what triggers the block. Supplier lookups still run three at a time,
   because Made-in-China is a different host and is not blocked by Amazon.
 
+## Durability without a database — the published snapshot
+
+The board and the rank history used to need `DATABASE_URL` on Render, because
+the host wipes the instance disk on every deploy. Setting that variable needs
+the Render dashboard, and there is no Render API key or logged-in session
+available in this sandbox, so the step could not be done from here.
+
+The dependency has been removed instead.
+
+- `server/lib/snapshot.ts` reads a published snapshot of the board and the
+  rank history from a public branch of the repository:
+  `rougely-dev/rougely` → branch `data-snapshots` → `data/board.json.gz` and
+  `data/history.json.gz`. The files are gzipped because they are committed
+  over and over.
+- `server/standalone.ts` reads the snapshot on a cold start and restores both
+  the board (`restorePublishedBoard`) and the history
+  (`restorePublishedHistory`) before the background rebuild starts. The site
+  is therefore never empty after a deploy.
+- `GET /api/snapshot` returns the live board and the live history. The
+  scheduled GitHub Action reads it and commits the result.
+- `.github/workflows/publish-snapshot.yml` runs hourly, reads
+  `https://rougely.onrender.com/api/snapshot`, and force-pushes the two
+  gzipped files to the `data-snapshots` branch. It uses the workflow's own
+  `GITHUB_TOKEN`, so no secret is involved and no dashboard access is needed.
+- `SNAPSHOT_BASE_URL` points the reader somewhere else, which is what makes
+  the whole path testable without the network.
+
+The repository is public and the snapshot holds nothing but live product
+data, so nothing sensitive is committed. `DATABASE_URL` still works and is
+still better when it is set, so the Render variable is worth adding one day.
+
 ## Request budget — so a deploy cannot empty the site again
 
 - `MIN_REQUEST_GAP_MS` is 1200 ms between Amazon requests.
@@ -70,32 +101,29 @@ Two supporting changes:
 - The cache key no longer includes the number of results asked for, so a
   search for six listings reuses a stored scrape of twelve.
 
-## Outstanding right now — the live site is still on the old build
+## The live site is on the fixed build
 
-The Amazon fixes are written, tested and pushed (commit `3619e46`), but
-Render has not picked the push up. The live site still answers with the old
-build, which shows a `toUpperCase` error in the `errors` list of
-`/api/opportunities`.
+The Amazon fix (commit `88b156d`) is live. `https://rougely.onrender.com` was
+auto-deployed by Render and answers with real data:
 
-**The user needs to trigger the deploy from the phone:**
+- `/api/board` → 60 items across 5 niches, `partial: false`, `errors: []`.
+- `/api/opportunities?keyword=under%20sink%20mat` → 200 in under 20s with
+  genuine quotes.
+- `/api/history` → the board is on the instance disk (`storage: "disk"`), so
+  the `DATABASE_URL` variable is still worth adding, but the published
+  snapshot now covers the same ground without any secret.
+
+If a future push does not go out on its own, the deploy is triggered from the
+phone:
 
 1. Open [dashboard.render.com](https://dashboard.render.com) and tap the
    **rougely** service.
 2. Tap **Manual Deploy** → **Deploy latest commit**.
 3. Wait for the build to finish, then reload https://rougely.onrender.com.
 
-How to tell whether the new build is live:
-
-```
-https://rougely.onrender.com/api/opportunities?asins=B0CHS2BGHY
-```
-
-A current build has no `toUpperCase` error in `errors`.
-
-Why it did not go out on its own: the remote had two branches, `main` and
-`master`, and `master` was left behind at an old commit. Render may have
-been watching `master`. `scripts/push-to-github.sh` now pushes to both
-branches, and `DEPLOY.md` explains the check.
+The remote has two branches, `main` and `master`, and Render may be watching
+either. `scripts/push-to-github.sh` pushes to both, and `DEPLOY.md` explains
+the check.
 
 ## Recent work — the board now survives a cold start
 
@@ -402,9 +430,11 @@ Things to work out together:
 
 1. **Set `DATABASE_URL` on Render and redeploy** (the user's action, from the
    phone). The value is the Neon connection string already in the local
-   `.env`; it must never be pasted into chat. Without it the board lives only
-   on the instance disk, which Render wipes on every deploy, so the site comes
-   back empty after each one.
+   `.env`; it must never be pasted into chat. This is now optional rather
+   than required: the published snapshot already restores the board and the
+   history after a deploy, so the site is never empty. With the variable set,
+   the history is also written continuously instead of being published once
+   an hour.
    Then confirm:
    ```bash
    curl -s "https://rougely.onrender.com/api/history"   # expect "storage":"postgres"

@@ -12,6 +12,7 @@ import { buildOpportunities } from './pipeline';
 import { waitForUserSearch } from './scrapeSlot';
 import { isRateLimited, requestAllowanceSpent } from './session';
 import { readCachedScrape, writeCachedScrape } from './live';
+import { readRemoteBoard } from './snapshot';
 import { runInBackground } from './workContext';
 import { pruneHistory } from './rankHistory';
 import { desc } from 'drizzle-orm';
@@ -140,6 +141,21 @@ async function readDatabase(): Promise<BoardSnapshot | null> {
   }
 }
 
+/**
+ * Reads the board that was published before the last deploy.
+ *
+ * The published snapshot is committed to the repository by a scheduled action,
+ * so the board is back on screen straight after a deploy, without waiting for
+ * a fresh scrape and without needing a database connection string.
+ */
+async function readPublished(): Promise<BoardSnapshot | null> {
+  try {
+    return await readRemoteBoard();
+  } catch {
+    return null;
+  }
+}
+
 /** Publishes the board to Postgres, replacing the previous one. */
 async function writeDatabase(value: BoardSnapshot) {
   const db = getDb();
@@ -232,7 +248,8 @@ async function buildBoard() {
    * disk or Postgres first, so the niches that cannot be refreshed right now
    * keep the listings they had.
    */
-  const previous = snapshot ?? readDisk() ?? (await readDatabase());
+  const previous =
+    snapshot ?? readDisk() ?? (await readDatabase()) ?? (await readPublished());
   /**
    * The niches that were refreshed successfully on this pass. A niche that
    * could not be refreshed keeps the listings it had on the previous board,
@@ -455,7 +472,8 @@ export async function getBoard(): Promise<{
    * page sitting empty for the minutes a full rebuild takes.
    */
   if (!snapshot) {
-    snapshot = readDisk() ?? (await readDatabase());
+    snapshot =
+      readDisk() ?? (await readDatabase()) ?? (await readPublished());
   }
 
   const age = snapshot ? Date.now() - Date.parse(snapshot.fetchedAt) : Infinity;
@@ -525,7 +543,31 @@ export async function boardStorage(): Promise<{
   };
 }
 
-/** Warms the board in the background, so the first visitor gets data fast. */
+/**
+ * Publishes a board that was read back from the published snapshot.
+ *
+ * The board is on screen immediately after a deploy, without waiting for a
+ * fresh scrape and without needing a database connection string.
+ */
+export function restorePublishedBoard(board: BoardSnapshot): void {
+  if (!board?.opportunities?.length) return;
+  snapshot = board;
+  writeDisk(board);
+}
+
+/**
+ * Returns the board that is currently published, if there is one.
+ *
+ * Used by the snapshot publisher, which needs the board without waiting for
+ * one to be built.
+ */
+export function getBoardSnapshot(): BoardSnapshot | null {
+  return snapshot ?? readDisk();
+}
+
+/**
+ * Warms the board in the background, so the first visitor gets data fast.
+ */
 export function warmBoard() {
   void build();
 }

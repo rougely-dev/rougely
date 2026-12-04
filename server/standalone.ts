@@ -11,9 +11,14 @@ import { createServer } from 'node:http';
 import { readFile, stat } from 'node:fs/promises';
 import { join, extname, normalize } from 'node:path';
 import { getOpportunities } from './lib/live.js';
-import { getBoard, warmBoard, boardStorage } from './lib/board.js';
-import { historyStats } from './lib/rankHistory.js';
+import { getBoard, warmBoard, boardStorage, restorePublishedBoard } from './lib/board.js';
+import { historyStats, restorePublishedHistory } from './lib/rankHistory.js';
 import { resolveAsinFromUrl } from './lib/amazon.js';
+import {
+  buildPublishedSnapshot,
+  readRemoteBoard,
+  readRemoteHistory,
+} from './lib/snapshot.js';
 
 const PORT = Number(process.env.PORT || 8080);
 const ROOT = join(process.cwd(), 'dist');
@@ -203,6 +208,28 @@ const server = createServer(async (req, res) => {
       return;
     }
 
+    /**
+     * The published snapshot.
+     *
+     * The scheduled action reads this endpoint and commits the result to the
+     * repository, which is how the board and the history survive a deploy
+     * without a database connection string.
+     */
+    if (url.pathname === '/api/snapshot') {
+      const snapshot = await buildPublishedSnapshot();
+      res.writeHead(snapshot ? 200 : 503, {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+      });
+      res.end(
+        JSON.stringify({
+          ...(snapshot ?? { board: null, history: [] }),
+          at: new Date().toISOString(),
+        }),
+      );
+      return;
+    }
+
     const response = await serveStatic(url.pathname);
     res.writeHead(response.status, Object.fromEntries(response.headers));
     /**
@@ -226,25 +253,49 @@ server.listen(PORT, '0.0.0.0', () => {
   /**
    * The rank history and the published board are stored in Postgres when
    * `DATABASE_URL` is set. Without it they fall back to the instance disk,
-   * which the host wipes on every deploy, so the history and the board would
-   * be lost each time. The warning makes that obvious in the logs.
-   */
-  if (!process.env.DATABASE_URL?.trim()) {
-    console.warn(
-      '[rougely] DATABASE_URL is not set. The rank history and the daily board will use the instance disk and will be lost on the next deploy. Add DATABASE_URL to the environment to fix this.',
-    );
-  }
-
-  /**
-   * The landing page shows the daily board, so it is built in the background.
-   * The board publishes its results keyword by keyword, so it is usable long
-   * before the whole thing is finished.
+   * which the host wipes on every deploy.
    *
-   * There is deliberately no separate warm-up scrape here. Two scrapes at
-   * start-up competed for Amazon's request allowance and pushed the server
-   * into a block, which left every visitor with an empty page.
+   * The published snapshot covers that case: it is committed to the
+   * repository by a scheduled action and read back here, so the site comes
+   * back with the board and the history it had before the deploy.
    */
-  setTimeout(() => {
-    warmBoard();
-  }, 2000);
+  void (async () => {
+    try {
+      const [board, history] = await Promise.all([
+        readRemoteBoard(),
+        readRemoteHistory(),
+      ]);
+      if (board) {
+        restorePublishedBoard(board);
+        console.log(
+          `[rougely] restored the published board: ${board.opportunities.length} listings from ${board.fetchedAt}`,
+        );
+      }
+      if (history.length) {
+        const restored = await restorePublishedHistory(history);
+        console.log(
+          `[rougely] restored the published rank history: ${history.length} observations, ${restored} new`,
+        );
+      }
+    } catch (error) {
+      console.warn(
+        `[rougely] the published snapshot could not be read: ${
+          error instanceof Error ? error.message : 'unknown error'
+        }`,
+      );
+    }
+
+    /**
+     * The landing page shows the daily board, so it is built in the
+     * background. The board publishes its results keyword by keyword, so it
+     * is usable long before the whole thing is finished.
+     *
+     * There is deliberately no separate warm-up scrape here. Two scrapes at
+     * start-up competed for Amazon's request allowance and pushed the server
+     * into a block, which left every visitor with an empty page.
+     */
+    setTimeout(() => {
+      warmBoard();
+    }, 2000);
+  })();
 });
