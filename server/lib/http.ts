@@ -1,7 +1,17 @@
 import { expired, remaining, sleepWithin } from './deadline';
 
+/**
+ * The browser the server pretends to be.
+ *
+ * This matters more than it looks. Amazon serves a "Continue shopping"
+ * captcha page to the Windows Chrome string, and answers that same address
+ * with an empty HTTP 503 a moment later. The exact same request with a
+ * Safari string returns the real product page every time. That is what made
+ * the site look empty: the data was never missing, the requests were being
+ * refused.
+ */
 const UA =
-  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15';
 
 export const AMAZON_HEADERS: Record<string, string> = {
   'user-agent': UA,

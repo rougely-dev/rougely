@@ -16,9 +16,10 @@
  * A single session is shared by every request so the solved token and the
  * cookies are reused instead of solving a challenge for each page.
  */
-import { AMAZON_HEADERS, isThrottleRedirect } from './http';
-import { AmazonRateLimitedError } from './http';
+import { AMAZON_HEADERS, isBlockedPage, isThrottleRedirect } from './http';
+import { AmazonBlockedError, AmazonRateLimitedError } from './http';
 import { expired, remaining, sleepWithin } from './deadline';
+import { isBackgroundWork } from './workContext';
 
 const VERIFY_PATH = '/_sec/verify?provider=interstitial';
 
@@ -59,17 +60,47 @@ const SESSION_PRIMER = 'https://www.amazon.com/gp/css/order-history.css';
  */
 let rateLimitedUntil = 0;
 
-/** How long the server pauses after Amazon refuses a request. */
-const RATE_LIMIT_COOLDOWN_MS = 90 * 1000;
+/**
+ * The pause after a refusal.
+ *
+ * The first pause is short, because a single refusal is often just a stale
+ * session. Each further refusal doubles the pause, because a server that is
+ * refused again is inside a longer block and asking again only makes it
+ * longer still. The pause is never longer than twenty minutes, so a quiet
+ * server recovers on its own.
+ */
+const RATE_LIMIT_COOLDOWN_MS = 2 * 60 * 1000;
+const RATE_LIMIT_MAX_COOLDOWN_MS = 20 * 60 * 1000;
+
+/** How many times in a row Amazon has refused the server. */
+let rateLimitStreak = 0;
 
 /** True while the server is waiting out an Amazon block. */
 export function isRateLimited(): boolean {
   return Date.now() < rateLimitedUntil;
 }
 
-/** Puts the server into the pause after an Amazon refusal. */
+/**
+ * Puts the server into the pause after an Amazon refusal.
+ *
+ * The pause grows with every refusal in a row, so a server that keeps being
+ * refused stops asking and lets the block pass instead of extending it.
+ */
 export function noteRateLimited() {
-  rateLimitedUntil = Date.now() + RATE_LIMIT_COOLDOWN_MS;
+  rateLimitStreak += 1;
+  const cooldown = Math.min(
+    RATE_LIMIT_COOLDOWN_MS * 2 ** (rateLimitStreak - 1),
+    RATE_LIMIT_MAX_COOLDOWN_MS,
+  );
+  rateLimitedUntil = Date.now() + cooldown;
+}
+
+/**
+ * Records that Amazon answered normally, so the next refusal starts from the
+ * short pause again.
+ */
+export function noteRequestSucceeded() {
+  rateLimitStreak = 0;
 }
 
 /**
@@ -175,7 +206,72 @@ async function solveInterstitial(html: string, origin: string): Promise<boolean>
  * the server inside Amazon's allowance, and the pause is inside the request
  * budget so it never adds to the wait the user sees.
  */
-const MIN_REQUEST_GAP_MS = 700;
+const MIN_REQUEST_GAP_MS = 1200;
+
+/**
+ * How many Amazon requests a search may send in one rolling window.
+ *
+ * The gap above only spreads the requests out. It does not stop the server
+ * from sending a large number of them in a short space of time, and that is
+ * what triggers Amazon's block. This cap is the second half of the same
+ * protection.
+ */
+const MAX_REQUESTS_PER_WINDOW = 20;
+
+/**
+ * How many Amazon requests the background board build may send in one window.
+ *
+ * The board has its own allowance, on purpose. It runs all day, and when it
+ * shared the allowance with searches it used up everything before a person
+ * had even opened the page, which left the site empty. Separate allowances
+ * mean the board can never take the search allowance away.
+ */
+const MAX_BACKGROUND_REQUESTS_PER_WINDOW = 10;
+
+/** How long the rolling window lasts. */
+const RATE_WINDOW_MS = 5 * 60 * 1000;
+
+/** The times the recent search requests were sent. */
+const requestTimes: number[] = [];
+
+/** The times the recent background requests were sent. */
+const backgroundRequestTimes: number[] = [];
+
+/** Throws away the request times that have fallen out of the window. */
+function trimRequestTimes() {
+  const cutoff = Date.now() - RATE_WINDOW_MS;
+  while (requestTimes.length && requestTimes[0] < cutoff) requestTimes.shift();
+  while (
+    backgroundRequestTimes.length &&
+    backgroundRequestTimes[0] < cutoff
+  ) {
+    backgroundRequestTimes.shift();
+  }
+}
+
+/**
+ * True when the allowance for this kind of work is used up.
+ *
+ * The board and a search have separate allowances, so one of them running out
+ * never stops the other.
+ */
+export function requestAllowanceSpent(background = false): boolean {
+  trimRequestTimes();
+  if (background) {
+    return (
+      backgroundRequestTimes.length >= MAX_BACKGROUND_REQUESTS_PER_WINDOW
+    );
+  }
+  return requestTimes.length >= MAX_REQUESTS_PER_WINDOW;
+}
+
+/** Records that an Amazon request was sent. */
+function noteRequestSent(background: boolean) {
+  trimRequestTimes();
+  const now = Date.now();
+  if (background) backgroundRequestTimes.push(now);
+  else requestTimes.push(now);
+}
 
 /** When the last Amazon request was sent. */
 let lastRequestAt = 0;
@@ -185,8 +281,7 @@ let lastRequestAt = 0;
  */
 async function waitForRequestSlot(deadline?: number): Promise<void> {
   const gap = MIN_REQUEST_GAP_MS - (Date.now() - lastRequestAt);
-  if (gap <= 0) return;
-  await sleepWithin(gap, deadline);
+  if (gap > 0) await sleepWithin(gap, deadline);
 }
 
 export async function fetchAmazonPage(
@@ -213,6 +308,19 @@ export async function fetchAmazonPage(
    * of waiting for a timeout.
    */
   if (isRateLimited()) {
+    throw new AmazonRateLimitedError();
+  }
+
+  /**
+   * The server has already used up its allowance of requests for this window.
+   * Asking for more would push the address into a block that lasts far longer
+   * than the build, so the request is refused straight away and the caller
+   * falls back on the pages it already has.
+   *
+   * The background board build is held to a smaller allowance than a search,
+   * so a person waiting on the site always has room left.
+   */
+  if (requestAllowanceSpent(isBackgroundWork())) {
     throw new AmazonRateLimitedError();
   }
 
@@ -246,6 +354,7 @@ export async function fetchAmazonPage(
     let permanent = false;
     try {
       lastRequestAt = Date.now();
+      noteRequestSent(isBackgroundWork());
       const res = await fetch(url, {
         headers: requestHeaders(),
         signal: controller.signal,
@@ -267,6 +376,17 @@ export async function fetchAmazonPage(
       }
 
       if (res.ok) {
+        /**
+         * Amazon answered with a captcha page and a 200 status. Treating that
+         * as a real page would hand back an empty product, so it is treated
+         * as a failed attempt. It is not permanent, because it depends on
+         * the address rather than on the product.
+         */
+        if (isBlockedPage(body)) {
+          lastError = new AmazonBlockedError();
+          await sleepWithin(1200 + attempt * 800, deadline);
+          continue;
+        }
         if (isInterstitial(body)) {
           lastError = new Error('Amazon asked for a verification step.');
           const solved = await solveInterstitial(body, origin);
@@ -277,6 +397,11 @@ export async function fetchAmazonPage(
           await sleepWithin(1200, deadline);
           continue;
         }
+        /**
+         * Amazon answered with a real page, so the server is inside its
+         * allowance. The next refusal starts from the short pause again.
+         */
+        noteRequestSucceeded();
         return body;
       }
 

@@ -1,4 +1,5 @@
 import { fetchHtml, decodeEntities, SIMPLE_HEADERS } from './http';
+import { cachedPage, storePage } from './pageCache';
 
 export type WholesaleOffer = {
   title: string;
@@ -109,6 +110,17 @@ export async function searchWholesale(
       sourceLabel: 'Made-in-China',
     };
   }
+  /**
+   * The quotes for this phrase may already have been looked up.
+   *
+   * The same phrases come up for every product of the same type, so without
+   * this the server asked the supplier site for the very same page again and
+   * again, which made every search slow.
+   */
+  const cacheKey = `wholesale:${slug.toLowerCase()}`;
+  const cached = await cachedPage<WholesaleResult>(cacheKey);
+  if (cached) return { ...cached, keyword };
+
   const url = `${MIC_BASE}/${slug}.html`;
   /**
    * The time budget for this lookup.
@@ -123,7 +135,7 @@ export async function searchWholesale(
   const offers = parseMicPage(html);
   const lows = offers.map((o) => o.low);
   const highs = offers.map((o) => o.high);
-  return {
+  const result: WholesaleResult = {
     keyword,
     offers,
     medianLow: median(lows),
@@ -131,6 +143,8 @@ export async function searchWholesale(
     source: 'made-in-china',
     sourceLabel: 'Made-in-China',
   };
+  storePage(cacheKey, result);
+  return result;
 }
 
 /**

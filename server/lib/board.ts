@@ -10,7 +10,9 @@
  */
 import { buildOpportunities } from './pipeline';
 import { waitForUserSearch } from './scrapeSlot';
-import { isRateLimited } from './session';
+import { isRateLimited, requestAllowanceSpent } from './session';
+import { readCachedScrape, writeCachedScrape } from './live';
+import { runInBackground } from './workContext';
 import { pruneHistory } from './rankHistory';
 import { desc } from 'drizzle-orm';
 import { getDb } from '../db/client';
@@ -38,6 +40,32 @@ const MAX_BOARD_SIZE = 90;
 
 /** How long a board snapshot stays fresh before it is rebuilt. */
 const TTL_MS = 30 * 60 * 1000;
+
+/**
+ * How long a niche's stored result is used without scraping it again.
+ *
+ * The board is built from five niches, and every one of them needs a search
+ * page plus a page for each of its listings. Scraping all of them on every
+ * pass was more than Amazon tolerates, so a stored result is reused for a
+ * while and only refreshed once it has aged.
+ */
+const NICHE_CACHE_MS = 45 * 60 * 1000;
+
+/**
+ * Reads the opportunities out of a stored scrape.
+ *
+ * A stored result is a JSON document, so a malformed one is simply ignored
+ * rather than taking the whole board down.
+ */
+function parseOpportunities(body: string): BoardOpportunity[] {
+  try {
+    const parsed = JSON.parse(body);
+    if (!Array.isArray(parsed?.opportunities)) return [];
+    return parsed.opportunities as BoardOpportunity[];
+  } catch {
+    return [];
+  }
+}
 
 export type BoardOpportunity = Awaited<
   ReturnType<typeof buildOpportunities>
@@ -168,6 +196,29 @@ function emptySnapshot(): BoardSnapshot {
 async function build() {
   if (building) return;
   building = true;
+  try {
+    /**
+     * The board is background work. It runs inside its own context so the
+     * Amazon request allowance can be shared out: the board gets a smaller
+     * share and the rest is kept for the person who is waiting on the site.
+     */
+    await runInBackground(() => buildBoard());
+  } finally {
+    building = false;
+  }
+}
+
+/**
+ * The board build itself.
+ *
+ * Each keyword is scraped in turn rather than all at once, because Amazon
+ * throttles bursts of requests. The board is republished after every keyword
+ * so visitors never wait for the whole thing.
+ *
+ * A rebuild starts from an empty list, so listings that dropped out of the
+ * live results disappear instead of piling up across refreshes.
+ */
+async function buildBoard() {
   /** The fresh listings from this rebuild. */
   let collected: BoardOpportunity[] = [];
   const keywords: string[] = [];
@@ -209,6 +260,17 @@ async function build() {
           break;
         }
         /**
+         * The server has already used up its allowance of Amazon requests for
+         * this window. The rest of the niches are left for later, and the
+         * listings they had are kept.
+         */
+        if (requestAllowanceSpent(true)) {
+          errors.push(
+            'Amazon has had enough requests for now, so the board keeps its previous listings and refreshes the rest shortly.',
+          );
+          break;
+        }
+        /**
          * A person is waiting on the board build. Amazon's request allowance is
          * shared, so the board stands aside until the search is done.
          */
@@ -218,33 +280,81 @@ async function build() {
           continue;
         }
         /**
-         * The board is built in the background, so it is given a longer
-         * budget than a search. It still has one, because a single slow
-         * niche would otherwise hold up every niche behind it.
+         * The niche may already have been scraped. Reusing that result is what
+         * keeps the number of Amazon requests down: without it, every board
+         * build asked Amazon for the same pages again and the server was
+         * blocked, which left every visitor with an empty page.
          */
-        const result = await buildOpportunities(keyword, {
-          limit: PER_KEYWORD,
-          deadlineMs: 40000,
-          yieldToUserSearch: true,
-        });
+        const cached = await readCachedScrape(keyword);
+        const cachedList = cached ? parseOpportunities(cached.body) : null;
         /**
-         * When the keyword search failed, the results came from the generic
-         * Best Sellers list, which is the same for every niche. Publishing
-         * them would replace the whole board with one niche's worth of
-         * listings, so they are held back unless there is nothing else.
+         * A result that is still fresh is used as it is, so no requests are
+         * made at all. An older one is still better than nothing, so it is
+         * used as a fallback when the fresh scrape does not work out.
          */
-        if (!result.degraded) {
-          collected = merge(collected, result.opportunities);
+        const cacheAge = cached ? Date.now() - cached.at : Infinity;
+        const cacheIsFresh = cacheAge < NICHE_CACHE_MS;
+        if (cachedList?.length && cacheIsFresh) {
+          collected = merge(collected, cachedList);
           keywords.push(keyword);
           refreshed.add(keyword);
+          offerCount += cachedList.filter((item) => item.wholesaleMatched).length;
         } else {
-          for (const item of result.opportunities) {
-            if (!fallback.has(item.id)) fallback.set(item.id, item);
+          /**
+           * The board is built in the background, so it is given a longer
+           * budget than a search. It still has one, because a single slow
+           * niche would otherwise hold up every niche behind it.
+           */
+          const result = await buildOpportunities(keyword, {
+            limit: PER_KEYWORD,
+            deadlineMs: 40000,
+            yieldToUserSearch: true,
+          });
+          /**
+           * When the keyword search failed, the results came from the generic
+           * Best Sellers list, which is the same for every niche. Publishing
+           * them would replace the whole board with one niche's worth of
+           * listings, so they are held back unless there is nothing else.
+           */
+          if (!result.degraded && result.opportunities.length) {
+            collected = merge(collected, result.opportunities);
+            keywords.push(keyword);
+            refreshed.add(keyword);
+            /**
+             * The result is stored, so the next build of this niche does not
+             * have to scrape it again.
+             */
+            await writeCachedScrape(
+              keyword,
+              JSON.stringify({
+                ...result,
+                cachedAt: new Date().toISOString(),
+              }),
+            );
+          } else if (cachedList?.length) {
+            /**
+             * The fresh scrape did not work out, so the last known result for
+             * this niche is used instead. It is real data that was collected
+             * earlier, which is better than showing nothing.
+             */
+            collected = merge(collected, cachedList);
+            keywords.push(keyword);
+            refreshed.add(keyword);
+            offerCount += cachedList.filter(
+              (item) => item.wholesaleMatched,
+            ).length;
+            errors.push(
+              `${keyword} could not be refreshed, so its last known listings are shown.`,
+            );
+          } else {
+            for (const item of result.opportunities) {
+              if (!fallback.has(item.id)) fallback.set(item.id, item);
+            }
           }
+          totalResults += result.totalSearchResults ?? 0;
+          offerCount += result.wholesaleOfferCount;
+          errors.push(...result.errors);
         }
-        totalResults += result.totalSearchResults ?? 0;
-        offerCount += result.wholesaleOfferCount;
-        errors.push(...result.errors);
       } catch (error) {
         errors.push(
           `${keyword} could not be refreshed: ${
@@ -315,8 +425,16 @@ async function build() {
      * Old snapshots are dropped once they are past the retention window.
      */
     void pruneHistory();
-  } finally {
-    building = false;
+  } catch (error) {
+    /**
+     * A failed build must never take the server down. The listings that were
+     * already published stay where they are.
+     */
+    console.warn(
+      `[rougely] the board build failed: ${
+        error instanceof Error ? error.message : 'unknown error'
+      }`,
+    );
   }
 }
 

@@ -7,6 +7,7 @@ import {
   AMAZON_HEADERS,
 } from './http';
 import { fetchAmazonPage } from './session';
+import { cachedPage, storePage } from './pageCache';
 import { expired, remaining, sleepWithin } from './deadline';
 
 export type AmazonSearchHit = {
@@ -226,6 +227,21 @@ export async function searchAmazon(
   totalResults: number | null;
 }> {
   /**
+   * The search page for this keyword may already have been read.
+   *
+   * The daily board and a visitor's search look at the same niches, so
+   * without this the server asked Amazon for the very same page over and
+   * over. That was enough on its own to push the server into a block, which
+   * left every visitor with an empty page.
+   */
+  const cacheKey = `search:${keyword.trim().toLowerCase()}`;
+  const cached = await cachedPage<{
+    hits: AmazonSearchHit[];
+    totalResults: number | null;
+  }>(cacheKey);
+  if (cached?.hits?.length) return cached;
+
+  /**
    * Several search URLs are tried in turn. Amazon rate-limits by URL shape as
    * well as by frequency, so rotating through these variants usually finds one
    * that still answers instead of failing the whole search.
@@ -263,7 +279,14 @@ export async function searchAmazon(
         continue;
       }
       const parsed = parseSearchPage(html);
-      if (parsed.hits.length) return parsed;
+      if (parsed.hits.length) {
+        /**
+         * The parsed result is kept, so the next search for this keyword is
+         * served from the cache instead of from Amazon.
+         */
+        storePage(cacheKey, parsed);
+        return parsed;
+      }
       lastError = new Error('Amazon search returned no listings.');
     } catch (e) {
       lastError = e;
@@ -360,6 +383,16 @@ export async function fetchAmazonDetail(
   asin: string,
   options: { deadlineMs?: number } = {},
 ): Promise<AmazonDetail> {
+  /**
+   * The product page for this product may already have been read.
+   *
+   * The same listings come up in several searches, so without this the server
+   * asked Amazon for the very same product page over and over.
+   */
+  const cacheKey = `detail:${asin.toUpperCase()}`;
+  const cached = await cachedPage<AmazonDetail>(cacheKey);
+  if (cached?.title) return cached;
+
   const urls = [
     `https://www.amazon.com/dp/${asin}`,
     `https://www.amazon.com/gp/product/${asin}`,
@@ -399,6 +432,11 @@ export async function fetchAmazonDetail(
         lastError = new Error('Amazon returned a page without product details.');
         continue;
       }
+      /**
+       * The parsed product is kept, so the next search that includes this
+       * product does not have to ask Amazon for its page again.
+       */
+      storePage(cacheKey, detail);
       return detail;
     } catch (e) {
       lastError = e;

@@ -573,21 +573,20 @@ export async function buildOpportunities(
       );
     }
     /**
-     * The product pages are opened two at a time. Amazon answers a burst of
-     * requests with a 503, so a wider burst came back blocked instead of
-     * partly filled.
+     * The product pages are opened one at a time. Amazon answers a burst of
+     * requests with a 503, so opening two at the same time is what turned a
+     * working lookup into a blocked one.
      */
     const results: (AmazonSearchHit | null)[] = [];
-    for (let i = 0; i < lookup.length; i += 2) {
+    for (const asin of lookup) {
       if (Date.now() > deadline) {
         errors.push(
           'This search took a while, so it was stopped early. The products shown are live, but a few extra fields could not be refreshed.',
         );
         break;
       }
-      const chunk = lookup.slice(i, i + 2);
-      const chunkResults = await Promise.all(
-        chunk.map(async (asin): Promise<AmazonSearchHit | null> => {
+      {
+        const chunkResult = await (async (): Promise<AmazonSearchHit | null> => {
           try {
             const detail = await fetchAmazonDetail(asin, {
               deadlineMs: Math.max(1000, deadline - Date.now()),
@@ -605,9 +604,9 @@ export async function buildOpportunities(
           } catch (e) {
             const message = e instanceof Error ? e.message : 'error';
             /**
-             * A code Amazon does not know is a typo, or a product that has
-             * been taken down. The raw HTTP message means nothing to a
-             * seller, so it is replaced with a plain explanation.
+             * A code Amazon does not know is a typo, or a product that has been
+             * taken down. The raw HTTP message means nothing to a seller, so
+             * it is replaced with a plain explanation.
              */
             if (e instanceof AmazonRateLimitedError) {
               errors.push(
@@ -622,10 +621,9 @@ export async function buildOpportunities(
             );
             return null;
           }
-        }),
-      );
-      results.push(...chunkResults);
-      await sleepWithin(300 + Math.random() * 400, deadline);
+        })();
+        results.push(chunkResult);
+      }
     }
     hits = results.filter(
       (r): r is AmazonSearchHit => r !== null && typeof r.asin === 'string',
@@ -725,7 +723,12 @@ export async function buildOpportunities(
     );
   }
 
-  const concurrency = 3;
+  /**
+   * Amazon throttles bursts of detail-page requests, so its detail pages are
+   * fetched strictly one at a time. Supplier sites are a different host and
+   * are not blocked by Amazon, so their lookups can still run in parallel.
+   */
+  const supplierConcurrency = 3;
   /**
    * Amazon throttles bursts of detail-page requests. When that happens,
    * hammering every remaining ASIN just makes the search slow and produces a
@@ -755,7 +758,7 @@ export async function buildOpportunities(
   };
 
   const targets = organic.slice(0, Math.min(organic.length, limit + 4));
-  for (let i = 0; i < targets.length; i += concurrency) {
+  for (const hit of targets) {
     /** The time budget is spent, so the search stops here and returns. */
     if (Date.now() > deadline) {
       errors.push(
@@ -769,10 +772,13 @@ export async function buildOpportunities(
      * allowance instead of competing with it.
      */
     if (options.yieldToUserSearch && userSearchActive()) break;
-    const chunk = targets.slice(i, i + concurrency);
-    await Promise.all(chunk.map(loadDetail));
+    /**
+     * The pages are opened one after another. The shared session already
+     * leaves a gap between two Amazon requests, so there is no extra pause
+     * here: the wait is the one Amazon needs, and nothing more.
+     */
+    await loadDetail(hit);
     if (detailBlocked) break;
-    await sleepWithin(400 + Math.random() * 400, deadline);
   }
 
   /**
@@ -789,11 +795,9 @@ export async function buildOpportunities(
       .slice(targets.length)
       .filter((hit) => !details.has(hit.asin))
       .slice(0, Math.min(organic.length - targets.length, limit * 2));
-    for (let i = 0; i < extra.length; i += concurrency) {
-      const chunk = extra.slice(i, i + concurrency);
-      await Promise.all(chunk.map(loadDetail));
+    for (const hit of extra) {
+      await loadDetail(hit);
       if (detailBlocked) break;
-      await sleepWithin(400 + Math.random() * 400, deadline);
       if (pricedCount() >= limit) break;
     }
   }
@@ -874,8 +878,8 @@ export async function buildOpportunities(
       fetchedPhrases.add(key);
       lookups += 1;
     }
-    for (let i = 0; i < fresh.length; i += concurrency) {
-      const chunk = fresh.slice(i, i + concurrency);
+    for (let i = 0; i < fresh.length; i += supplierConcurrency) {
+      const chunk = fresh.slice(i, i + supplierConcurrency);
       await Promise.all(
         chunk.map(async (key) => {
           try {

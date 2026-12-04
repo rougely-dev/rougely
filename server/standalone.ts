@@ -236,22 +236,13 @@ server.listen(PORT, '0.0.0.0', () => {
   }
 
   /**
-   * Free hosting platforms sleep the service when nobody is using it, so the
-   * first visitor after a sleep would otherwise wait for a full live scrape.
-   * Warming the default keyword in the background means the dashboard is
-   * ready by the time somebody opens it.
-   */
-  setTimeout(() => {
-    void getOpportunities({
-      keyword: process.env.WARMUP_KEYWORD || 'led strip lights',
-      limit: 12,
-    }).catch(() => undefined);
-  }, 1000);
-
-  /**
-   * The landing page shows the daily board, so it is built in the background
-   * as well. The board publishes its results keyword by keyword, so it is
-   * usable long before the whole thing is finished.
+   * The landing page shows the daily board, so it is built in the background.
+   * The board publishes its results keyword by keyword, so it is usable long
+   * before the whole thing is finished.
+   *
+   * There is deliberately no separate warm-up scrape here. Two scrapes at
+   * start-up competed for Amazon's request allowance and pushed the server
+   * into a block, which left every visitor with an empty page.
    */
   setTimeout(() => {
     warmBoard();

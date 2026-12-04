@@ -6,6 +6,7 @@
  */
 import { buildOpportunities } from './pipeline';
 import { beginUserSearch, endUserSearch } from './scrapeSlot';
+import { readStoredScrape, writeStoredScrape } from './scrapeStore';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -65,6 +66,71 @@ export type LiveQuery = {
 };
 
 /**
+ * The key a scrape is stored under.
+ *
+ * The number of results asked for is not part of the key, so a search for six
+ * listings and a search for twelve listings share the same stored scrape. The
+ * stored list is simply cut down to the number that was asked for.
+ */
+export function scrapeKey(query: { keyword: string; asins?: string[] }) {
+  return (query.asins?.join(',') || query.keyword).trim().toLowerCase();
+}
+
+/**
+ * Reads a stored scrape.
+ *
+ * The board uses this as well, so a niche that was scraped a while ago can be
+ * shown again without asking Amazon for it a second time.
+ *
+ * The memory copy is checked first, then the disk copy, and finally the
+ * database. The database is the one that survives a deploy, so it is the one
+ * that keeps the site working after the host has wiped its disk.
+ */
+export async function readCachedScrape(
+  key: string,
+): Promise<{ at: number; body: string } | null> {
+  const inMemory = lastGood.get(key);
+  if (inMemory) return inMemory;
+  const onDisk = readDisk(key);
+  if (onDisk) {
+    lastGood.set(key, onDisk);
+    return onDisk;
+  }
+  const stored = await readStoredScrape(key, DISK_CACHE_MAX_AGE_MS);
+  if (stored) {
+    lastGood.set(key, stored);
+    return stored;
+  }
+  return null;
+}
+
+/**
+ * Stores a successful scrape so it can be shown again later.
+ */
+export async function writeCachedScrape(key: string, body: string) {
+  const entry = { at: Date.now(), body };
+  lastGood.set(key, entry);
+  writeDisk(key, entry);
+  await writeStoredScrape(key, body);
+}
+
+/**
+ * Cuts a stored scrape down to the number of listings that was asked for.
+ */
+function trimBody(body: string, limit: number) {
+  try {
+    const parsed = JSON.parse(body);
+    if (!Array.isArray(parsed.opportunities)) return body;
+    return JSON.stringify({
+      ...parsed,
+      opportunities: parsed.opportunities.slice(0, limit),
+    });
+  } catch {
+    return body;
+  }
+}
+
+/**
  * Returns the live opportunities for a query.
  *
  * A previous successful scrape is served immediately when there is one, and
@@ -75,24 +141,31 @@ export type LiveQuery = {
 export async function getOpportunities(
   query: LiveQuery,
 ): Promise<{ status: number; body: string }> {
-  const cacheKey = `${query.asins?.join(',') || query.keyword}:${query.limit}`;
+  /**
+   * The stored scrape is shared by every request for the same keyword or the
+   * same products, whatever number of listings was asked for. The list is cut
+   * down to the number that was asked for, so a search for six listings never
+   * has to scrape six listings again when twelve were stored.
+   */
+  const cacheKey = scrapeKey(query);
 
   const cached = cache.get(cacheKey);
   if (cached && Date.now() - cached.at < TTL_MS) {
-    return { status: 200, body: cached.body };
+    return { status: 200, body: trimBody(cached.body, query.limit) };
   }
 
   /**
-   * If the live scrape fails, the last successful result — from this process
-   * or from disk — is served instead, so a rate-limited Amazon never leaves
-   * the dashboard empty.
+   * If the live scrape fails, the last successful result — from this process,
+   * from disk or from the database — is served instead, so a rate-limited
+   * Amazon never leaves the dashboard empty.
    */
-  const fallback = () => {
-    const stale = lastGood.get(cacheKey) ?? readDisk(cacheKey);
+  const fallback = async () => {
+    const stale = await readCachedScrape(cacheKey);
     if (!stale) return null;
     const parsed = JSON.parse(stale.body);
     return {
       ...parsed,
+      opportunities: (parsed.opportunities ?? []).slice(0, query.limit),
       errors: [
         ...(parsed.errors ?? []),
         'Live refresh failed while Amazon was rate-limiting requests. Showing the last successful scrape.',
@@ -118,8 +191,7 @@ export async function getOpportunities(
             ...result,
             cachedAt: new Date().toISOString(),
           });
-          lastGood.set(cacheKey, { at: Date.now(), body });
-          writeDisk(cacheKey, { at: Date.now(), body });
+          await writeCachedScrape(cacheKey, body);
           if (!result.errors.length) {
             cache.set(cacheKey, { at: Date.now(), body });
           }
@@ -132,7 +204,7 @@ export async function getOpportunities(
     })();
   };
 
-  const staleNow = lastGood.get(cacheKey) ?? readDisk(cacheKey);
+  const staleNow = await readCachedScrape(cacheKey);
   if (staleNow) {
     const parsed = JSON.parse(staleNow.body);
     const age = Date.now() - staleNow.at;
@@ -147,6 +219,7 @@ export async function getOpportunities(
       status: 200,
       body: JSON.stringify({
         ...parsed,
+        opportunities: (parsed.opportunities ?? []).slice(0, query.limit),
         stale: !isFresh,
         refreshing: !isFresh,
         cachedAt: new Date(staleNow.at).toISOString(),
@@ -173,7 +246,7 @@ export async function getOpportunities(
      * with a note, so the dashboard never shows an empty screen.
      */
     if (!result.opportunities.length) {
-      const stale = fallback();
+      const stale = await fallback();
       if (stale) {
         return { status: 200, body: JSON.stringify(stale) };
       }
@@ -190,14 +263,19 @@ export async function getOpportunities(
      */
     if (!result.errors.length) {
       cache.set(cacheKey, { at: Date.now(), body });
-      writeDisk(cacheKey, { at: Date.now(), body });
-    } else if (result.opportunities.length) {
-      lastGood.set(cacheKey, { at: Date.now(), body });
-      writeDisk(cacheKey, { at: Date.now(), body });
     }
-    return { status: 200, body };
+    if (result.opportunities.length) {
+      await writeCachedScrape(cacheKey, body);
+    }
+    return {
+      status: 200,
+      body: JSON.stringify({
+        ...JSON.parse(body),
+        opportunities: (result.opportunities ?? []).slice(0, query.limit),
+      }),
+    };
   } catch (error) {
-    const stale = fallback();
+    const stale = await fallback();
     if (stale) {
       return { status: 200, body: JSON.stringify(stale) };
     }

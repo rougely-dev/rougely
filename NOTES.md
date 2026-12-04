@@ -4,6 +4,72 @@ Notes written at the user's request so the plan survives a new session.
 Status: items 0 and 1 are **done**, item 2 is mostly done, item 3 has not
 started. Production Postgres is still the one outstanding blocker.
 
+## The empty-page bug — root cause found and fixed
+
+The site kept showing an empty page even though the server was healthy. The
+data was never missing: **Amazon was refusing the requests**.
+
+The request headers were the cause. The server sent a **Windows Chrome**
+user-agent together with `accept-language: en-US,en;q=0.9`. Amazon answers
+that exact combination with either
+
+- a 3.7 KB "Continue shopping" captcha page (HTTP 200), or
+- an empty HTTP 503 that redirects to `/error/500`,
+
+and it did so on **every** request, from every URL shape, with or without a
+session cookie. The same request with a **Safari** user-agent returned the
+real product page every single time.
+
+Measured directly, same address, same moment:
+
+| user-agent | result |
+| --- | --- |
+| Windows Chrome | captcha page / HTTP 503 |
+| Linux Chrome | captcha page / HTTP 503 |
+| Safari (macOS) | real page, 2.3 MB, 4 out of 4 |
+| iPhone Safari | real page, 1.9 MB |
+| Firefox | real page, 2.5 MB |
+
+So `server/lib/http.ts` now uses the Safari string. Every one of the five
+board niches, a keyword search, an ASIN search and a URL search now return
+live prices, ranks, review counts and genuine supplier quotes.
+
+Two supporting changes:
+
+- `server/lib/session.ts` now recognises the captcha page as a failed
+  attempt instead of handing it back as a successful page. Before, a captcha
+  was counted as a good response, which reset the rate-limit cooldown and
+  told the server it was safely inside Amazon's allowance.
+- Amazon detail pages are now fetched **one at a time** (`amazonConcurrency`
+  in `server/lib/pipeline.ts`). Three at once was a burst, and bursts are
+  what triggers the block. Supplier lookups still run three at a time,
+  because Made-in-China is a different host and is not blocked by Amazon.
+
+## Request budget — so a deploy cannot empty the site again
+
+- `MIN_REQUEST_GAP_MS` is 1200 ms between Amazon requests.
+- Searches may send **20** requests per rolling 5-minute window; the
+  background board build may send **10**. They have **separate** budgets, so
+  the board can never use up the allowance a visitor needs
+  (`server/lib/workContext.ts` tells the two apart).
+- A refusal triggers a cooldown that starts at 2 minutes and doubles up to
+  20 minutes. A successful page resets it.
+- The board keeps its previous listings while it is blocked, and each niche
+  is refreshed one at a time and published as it lands, so the page is never
+  empty mid-rebuild.
+
+## Caching — a deploy no longer means a full re-scrape
+
+- `server/lib/pageCache.ts` caches the **parsed** Amazon results (not the raw
+  HTML) in memory, on disk and in Postgres (`amazon_pages`). A search page
+  and a product page are cached under `search:<keyword>` and `detail:<ASIN>`.
+- `server/lib/scrapeStore.ts` caches whole scrapes in Postgres
+  (`scrape_cache`), so a niche survives a deploy.
+- `server/lib/live.ts` reads memory → disk → Postgres and falls back on the
+  last good result when Amazon refuses, so a search never comes back empty.
+- The cache key no longer includes the number of results asked for, so a
+  search for six listings reuses a stored scrape of twelve.
+
 ## Outstanding right now — the live site is still on the old build
 
 The Amazon fixes are written, tested and pushed (commit `3619e46`), but
@@ -334,14 +400,22 @@ Things to work out together:
 
 ## Next moves, in order
 
-1. Add `DATABASE_URL` in Render and redeploy (the user's action). Then
-   confirm `/api/history` says `"storage":"postgres"` and that the board is
-   still populated after the next deploy.
-2. Once history survives, confirm the card momentum labels read real
+1. **Set `DATABASE_URL` on Render and redeploy** (the user's action, from the
+   phone). The value is the Neon connection string already in the local
+   `.env`; it must never be pasted into chat. Without it the board lives only
+   on the instance disk, which Render wipes on every deploy, so the site comes
+   back empty after each one.
+   Then confirm:
+   ```bash
+   curl -s "https://rougely.onrender.com/api/history"   # expect "storage":"postgres"
+   curl -s "https://rougely.onrender.com/api/board" | head -c 400
+   ```
+2. Confirm the deployed build uses the fixed user-agent. If `/api/board`
+   still says "Amazon is rate-limiting requests from the server right now",
+   the old build is live: trigger **Manual Deploy → Deploy latest commit**.
+3. Once history survives, confirm the card momentum labels read real
    "Rising"/"Falling" from `trendBasis: history`. Peer-relative labels
    ("Above peers") are only a fallback when there is no comparison point.
-3. Light mode and typography polish on Saved, Compare, Assumptions and the
-   onboarding modal — DONE (see "Make the site more appealing").
 4. Plan the iPhone app path (Expo/EAS/TestFlight) and decide on API auth and
    rate limiting before the API is used broadly from phones.
 5. Product detail screen: typography pass and a loading state.

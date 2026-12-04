@@ -20,6 +20,51 @@ let pool: Pool | null = null;
 let database: Database | null = null;
 let resolved = false;
 
+/**
+ * The tables the server needs.
+ *
+ * They are created when they are missing, so a deploy never depends on a
+ * migration step having been run by hand. Every statement is safe to run
+ * again, so starting the server twice does no harm.
+ */
+const SCHEMA_STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS "rank_snapshots" (
+    "id" serial PRIMARY KEY NOT NULL,
+    "asin" text NOT NULL,
+    "rank" integer NOT NULL,
+    "units" integer NOT NULL,
+    "at" timestamp with time zone NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "rank_snapshots_asin_at_idx" ON "rank_snapshots" ("asin","at")`,
+  `CREATE TABLE IF NOT EXISTS "board_snapshots" (
+    "id" serial PRIMARY KEY NOT NULL,
+    "payload" jsonb NOT NULL,
+    "fetched_at" timestamp with time zone NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS "scrape_cache" (
+    "id" serial PRIMARY KEY NOT NULL,
+    "key" text NOT NULL,
+    "payload" jsonb NOT NULL,
+    "fetched_at" timestamp with time zone NOT NULL
+  )`,
+];
+
+/**
+ * Makes sure the tables exist.
+ *
+ * A fresh database has no tables, and a deploy that finds no tables serves an
+ * empty site until the first scrape has been taken from scratch.
+ */
+async function ensureSchema(db: Database) {
+  try {
+    for (const statement of SCHEMA_STATEMENTS) {
+      await db.execute(statement as never);
+    }
+  } catch {
+    /** The tables may already exist, which is not a problem. */
+  }
+}
+
 /** True when a database URL is configured. */
 export function hasDatabase() {
   return Boolean(process.env.DATABASE_URL?.trim());
@@ -46,6 +91,7 @@ export function getDb(): Database | null {
           /** A dropped idle connection must not crash the server. */
         });
         database = drizzle(pool, { schema });
+        void ensureSchema(database);
       } catch {
         pool = null;
         database = null;

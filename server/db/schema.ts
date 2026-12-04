@@ -53,3 +53,45 @@ export const boardSnapshots = pgTable('board_snapshots', {
 });
 
 export type BoardSnapshotRow = typeof boardSnapshots.$inferSelect;
+
+/**
+ * The result of a live scrape.
+ *
+ * The server runs on a host that wipes its disk on every deploy, so a scrape
+ * that was taken a moment before a deploy would otherwise have to be taken
+ * again. Keeping the result in Postgres means the page is there the moment
+ * the site comes back, and the live refresh happens in the background.
+ */
+export const scrapeCache = pgTable('scrape_cache', {
+  id: serial('id').primaryKey(),
+  /** the keyword or the list of product codes the scrape was for */
+  key: text('key').notNull(),
+  /** the serialised result, including every opportunity it found */
+  payload: jsonb('payload').notNull(),
+  /** when the scrape was taken */
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+});
+
+export type ScrapeCacheRow = typeof scrapeCache.$inferSelect;
+
+/**
+ * The parsed content of an Amazon page.
+ *
+ * A board build needs a search page for every niche and a product page for
+ * every listing. Asking Amazon for all of them again after a deploy was what
+ * pushed the server into a block and left every visitor with an empty page.
+ *
+ * The parsed result is kept here. It is small, so the pages only have to be
+ * read from Amazon once.
+ */
+export const amazonPages = pgTable('amazon_pages', {
+  id: serial('id').primaryKey(),
+  /** the address the page came from, used as the lookup key */
+  key: text('key').notNull(),
+  /** the parsed hits or the parsed product details */
+  payload: jsonb('payload').notNull(),
+  /** when the page was read from Amazon */
+  fetchedAt: timestamp('fetched_at', { withTimezone: true }).notNull(),
+});
+
+export type AmazonPageRow = typeof amazonPages.$inferSelect;

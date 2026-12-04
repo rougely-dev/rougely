@@ -67,6 +67,26 @@ its logs when `DATABASE_URL` is missing, so check the **Logs** tab.
 
 Do not paste the connection string into a chat window. It is a password.
 
+## If the site loads but the board is empty
+
+The board is served from Postgres when `DATABASE_URL` is set, and from the
+instance disk otherwise. Render wipes the disk on every deploy, so without the
+variable the board restarts empty after each one and the server has to scrape
+all five niches from scratch.
+
+Two messages mean different things:
+
+- "The daily board is still being built…" — nothing is stored yet, or the
+  build is still running.
+- "Amazon is rate-limiting requests from the server right now." — Amazon is
+  refusing the server. The server then serves the last board it had, so the
+  page is never blank.
+
+The second one used to happen on every request. The cause was the browser
+identity the server sent to Amazon: the Windows Chrome string is answered with
+a captcha page, while a Safari string is answered with the real page.
+`server/lib/http.ts` now sends the Safari string.
+
 ## Doing it from a phone (no laptop)
 
 1. In the GitHub mobile app or on github.com, tap **New repository**. Name it
