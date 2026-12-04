@@ -75,10 +75,17 @@ Do not paste the connection string into a chat window. It is a password.
 
 ## How the published snapshot works
 
-- `.github/workflows/publish-snapshot.yml` runs every hour. It reads
-  `https://rougely.onrender.com/api/snapshot` and commits the result to the
-  `data-snapshots` branch as two gzipped files: `data/board.json.gz` and
-  `data/history.json.gz`.
+- `.github/workflows/keep-awake.yml` runs every 10 minutes **and on every push
+  to `main`**. It pings the health endpoint so the free instance stays warm,
+  and in the same run it reads `https://rougely.onrender.com/api/snapshot` and
+  commits the result to the `data-snapshots` branch as two gzipped files:
+  `data/board.json.gz` and `data/history.json.gz`.
+  The push trigger matters because GitHub's scheduler on a free account can
+  skip runs for hours, while a push always fires.
+- `.github/workflows/publish-snapshot.yml` is a second publisher on its own
+  schedule, so one broken workflow cannot leave the snapshot stale.
+- `scripts/publish-snapshot.sh` publishes the snapshot from a laptop, which is
+  handy right after a deploy.
 - `server/lib/snapshot.ts` reads those two files back. The server restores
   them on start-up, before the background rebuild begins, so the board and the
   trends are on screen immediately.

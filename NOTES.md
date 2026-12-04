@@ -64,11 +64,20 @@ The dependency has been removed instead.
   (`restorePublishedHistory`) before the background rebuild starts. The site
   is therefore never empty after a deploy.
 - `GET /api/snapshot` returns the live board and the live history. The
-  scheduled GitHub Action reads it and commits the result.
-- `.github/workflows/publish-snapshot.yml` runs hourly, reads
-  `https://rougely.onrender.com/api/snapshot`, and force-pushes the two
+  GitHub Action reads it and commits the result.
+- `.github/workflows/keep-awake.yml` runs every 10 minutes **and on every push
+  to `main`**. It pings the health endpoint so the free-tier instance stays
+  warm, and it publishes the snapshot in the same run: it reads
+  `https://rougely.onrender.com/api/snapshot` and force-pushes the two
   gzipped files to the `data-snapshots` branch. It uses the workflow's own
   `GITHUB_TOKEN`, so no secret is involved and no dashboard access is needed.
+  The push trigger matters because the GitHub scheduler on a free account can
+  skip runs for hours; a push always fires.
+- `.github/workflows/publish-snapshot.yml` remains as a second, independent
+  publisher on its own schedule, so one broken workflow cannot leave the
+  snapshot stale.
+- `scripts/publish-snapshot.sh` does the same thing from a laptop, for the
+  moments when a deploy happens and the snapshot has to be refreshed by hand.
 - `SNAPSHOT_BASE_URL` points the reader somewhere else, which is what makes
   the whole path testable without the network.
 
@@ -103,18 +112,18 @@ still better when it is set, so the Render variable is worth adding one day.
 
 ## The live site is on the fixed build
 
-The Amazon fix (commit `88b156d`) is live. `https://rougely.onrender.com` was
-auto-deployed by Render and answers with real data:
+The Amazon fix (commit `88b156d`) is live, and the snapshot restore (commit
+`88191b0`) was deployed by hand on 4 December 2026 because Render did not
+auto-deploy it. `https://rougely.onrender.com` answers with real data:
 
-- `/api/board` → 60 items across 5 niches, `partial: false`, `errors: []`.
-- `/api/opportunities?keyword=under%20sink%20mat` → 200 in under 20s with
-  genuine quotes.
-- `/api/history` → the board is on the instance disk (`storage: "disk"`), so
-  the `DATABASE_URL` variable is still worth adding, but the published
-  snapshot now covers the same ground without any secret.
+- `/api/board` → 43 listings across 5 niches, 42 of them with a genuine
+  supplier quote.
+- `/api/history` → 1801 rank observations, restored from the published
+  snapshot on the cold start.
+- `/api/snapshot` → JSON with the live board and the live history.
 
-If a future push does not go out on its own, the deploy is triggered from the
-phone:
+Render's auto-deploy did not fire for the snapshot commits, so the deploy was
+triggered from the phone:
 
 1. Open [dashboard.render.com](https://dashboard.render.com) and tap the
    **rougely** service.
