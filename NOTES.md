@@ -4,6 +4,33 @@ Notes written at the user's request so the plan survives a new session.
 Status: items 0 and 1 are **done**, item 2 is mostly done, item 3 has not
 started. Production Postgres is still the one outstanding blocker.
 
+## Outstanding right now — the live site is still on the old build
+
+The Amazon fixes are written, tested and pushed (commit `3619e46`), but
+Render has not picked the push up. The live site still answers with the old
+build, which shows a `toUpperCase` error in the `errors` list of
+`/api/opportunities`.
+
+**The user needs to trigger the deploy from the phone:**
+
+1. Open [dashboard.render.com](https://dashboard.render.com) and tap the
+   **rougely** service.
+2. Tap **Manual Deploy** → **Deploy latest commit**.
+3. Wait for the build to finish, then reload https://rougely.onrender.com.
+
+How to tell whether the new build is live:
+
+```
+https://rougely.onrender.com/api/opportunities?asins=B0CHS2BGHY
+```
+
+A current build has no `toUpperCase` error in `errors`.
+
+Why it did not go out on its own: the remote had two branches, `main` and
+`master`, and `master` was left behind at an old commit. Render may have
+been watching `master`. `scripts/push-to-github.sh` now pushes to both
+branches, and `DEPLOY.md` explains the check.
+
 ## Recent work — the board now survives a cold start
 
 The live site looked broken ("nothing is loading") even though
