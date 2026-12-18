@@ -8,16 +8,24 @@
 
 set -euo pipefail
 
-REPO_URL="${1:-git@github.com:rougely-dev/rougely.git}"
+REPO_URL="${1:-https://github.com/rougely-dev/rougely.git}"
 KEY="$HOME/.ssh/id_ed25519_rougely"
 KNOWN_HOSTS="$HOME/.ssh/known_hosts_rougely"
+
+# The GitHub CLI signs the push when it is signed in, and the deploy key is
+# used when it is not. The CLI is the simpler route on a phone, because it
+# only asks for a one-time code.
+if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
+  REPO_URL="https://github.com/rougely-dev/rougely.git"
+  git config --global --replace-all credential.https://github.com.helper "!gh auth git-credential"
+fi
 
 if [[ "$REPO_URL" != *github.com* ]]; then
   echo "error: repo url must be a github.com url" >&2
   exit 1
 fi
 
-if [[ ! -f "$KEY" ]]; then
+if [[ "$REPO_URL" == *"@"* ]] && [[ ! -f "$KEY" ]]; then
   echo "error: deploy key $KEY is missing" >&2
   exit 1
 fi
@@ -33,7 +41,9 @@ fi
 
 # The key path is stored in the repository config rather than passed on the
 # command line, so it is not visible in the process list.
-git config core.sshCommand "ssh -i $KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=$KNOWN_HOSTS"
+if [[ "$REPO_URL" == *"@"* ]]; then
+  git config core.sshCommand "ssh -i $KEY -o IdentitiesOnly=yes -o UserKnownHostsFile=$KNOWN_HOSTS"
+fi
 
 echo "==> committing any pending changes"
 git add -A
