@@ -9,6 +9,7 @@
  * its results are already on the board, and the rest are added as they land.
  */
 import { buildOpportunities, QUOTE_VERSION } from './pipeline';
+import { quoteRulesCouldDiffer } from './specs';
 import { waitForUserSearch } from './scrapeSlot';
 import { isRateLimited, rateLimitRemainingMs, requestAllowanceSpent } from './session';
 import {
@@ -634,9 +635,17 @@ export async function boardStorage(): Promise<{
  */
 export function restorePublishedBoard(board: BoardSnapshot): void {
   if (!board?.opportunities?.length) return;
+  /**
+   * A quote that was worked out under the old rules is dropped when the
+   * listing names a length, a voltage or a type of light, because the old
+   * rules never looked at those and the quote may be for a different size of
+   * the same product. A mop or a slow feeder bowl was matched the same way as
+   * it is now, so its quote is kept and the board keeps its numbers.
+   */
   const opportunities = board.opportunities.map((item) => {
     const version = (item as { quoteVersion?: number }).quoteVersion ?? 1;
     if (version >= QUOTE_VERSION) return item;
+    if (!quoteRulesCouldDiffer(item.title ?? '')) return item;
     return {
       ...item,
       wholesaleMatched: false,

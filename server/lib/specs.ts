@@ -145,6 +145,24 @@ export function parsePackCount(text: string): number | null {
  * 100 ft)" is 60.96 metres in total, and "16.4ft 2 Pack" is 10 metres, so the
  * pack count is only applied when the title names a single length.
  */
+/**
+ * True when the old matching rules could have got this listing wrong.
+ *
+ * The old rules never looked at the length, the voltage or the type of
+ * light, so a listing that names one of them may have been given a quote
+ * for a different size of the same product. A listing that names none of
+ * them was matched the same way as it is now, so its old quote still holds
+ * and is kept.
+ */
+export function quoteRulesCouldDiffer(title: string): boolean {
+  const spec = parseProductSpec(title);
+  return (
+    spec.lengthMetres != null ||
+    spec.voltage != null ||
+    spec.lightType != null
+  );
+}
+
 export function parseProductSpec(title: string): ProductSpec {
   const lengths = parseLengthTokens(title);
   const packCount = parsePackCount(title);

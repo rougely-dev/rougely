@@ -5,6 +5,7 @@
  * the caching and fallback behaviour stays identical in both places.
  */
 import { buildOpportunities, QUOTE_VERSION } from './pipeline';
+import { quoteRulesCouldDiffer } from './specs';
 import { beginUserSearch, endUserSearch } from './scrapeSlot';
 import { readStoredScrape, writeStoredScrape } from './scrapeStore';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -121,18 +122,23 @@ export async function writeCachedScrape(key: string, body: string) {
  * Removes the quotes that were worked out under older rules.
  *
  * The rules for matching a supplier quote to a listing changed, so a quote
- * that came out of the old rules cannot be shown: it may be a quote for a
- * different length of the same product, which is what produced the inflated
- * ROI figures. The listing itself is kept, so the page is never empty, and
- * the background refresh puts a real quote on it again.
+ * that came out of the old rules cannot be shown when it might have been
+ * matched to a different length of the same product, which is what produced
+ * the inflated ROI figures.
+ *
+ * Only the listings that name a length, a voltage or a type of light are
+ * touched. A mop or a slow feeder bowl was matched the same way as it is
+ * now, so its quote still stands and the board keeps its numbers. The
+ * listing itself is always kept, so the page is never empty.
  */
 export function withoutStaleQuotes(parsed: {
-  opportunities?: { quoteVersion?: number }[];
+  opportunities?: { quoteVersion?: number; title?: string }[];
 }): void {
   if (!Array.isArray(parsed.opportunities)) return;
   for (const item of parsed.opportunities) {
     const version = item?.quoteVersion ?? 1;
     if (version >= QUOTE_VERSION) continue;
+    if (!quoteRulesCouldDiffer(item?.title ?? '')) continue;
     const stale = item as {
       wholesaleMatched?: boolean;
       wholesaleLow?: number;
