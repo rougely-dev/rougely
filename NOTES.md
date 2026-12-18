@@ -285,6 +285,42 @@ to a TV repair bar. Both were wrong products with a made up ROI.
 The Govee TV Backlight now matches a genuine LED strip light from
 `Shenzhen Topledvision Lighting Co., Ltd.` at about 6% of retail.
 
+### Quote matching was compared by length — DONE
+
+The LED strip niche showed absurd returns: a 100 foot strip at $17.99 was
+matched with a quote of $4.50, which is the price of a 5 metre roll. The
+goods cost was six times too small, so the ROI came back as a four-figure
+number. The same $4.50 quote was attached to a 16.4 foot strip and to a 200
+foot strip as well, because nothing in the matching ever looked at the
+length.
+
+What changed:
+
+- `server/lib/specs.ts` reads the length, the pack size, the voltage and the
+  type of light out of both titles. "200 ft (2 Rolls of 100 ft)" is 60.96 m
+  in total, "16.4ft 2 Pack" is 10 m, and "5 Meters" on a supplier page is
+  5 m.
+- A quote is only used when the two descriptions do not contradict each
+  other. A 24V strip is not a 12V strip, and an RGBIC strip is not served by
+  an RGB-only strip.
+- The price is put on the listing's own length before the ROI is worked out.
+  A supplier quotes either one piece ("a 5 m roll for $4.50") or one metre
+  ("$1.35 per metre"), so both readings are worked out and the dearer one
+  that still passes the price check is kept.
+- A quote whose price works out to less than $0.15 a metre is refused: that
+  is not a price for one metre, it is a price for something else.
+- When the lengths cannot be compared at all there is no quote, and no ROI.
+- The supplier search now includes the length ("30m strip light"), because a
+  supplier sells LED strip by the roll and a plain search returns a 5 metre
+  roll.
+- `QUOTE_VERSION` marks a listing with the rules that produced its quote. A
+  board or a cached scrape from before the change is stripped of its quotes
+  rather than shown, so the old numbers never appear again.
+
+The 100 foot strip now matches a genuine 30 m quote at $5.04 from
+`Forelux Lighting Technology Co., Ltd.` — the same length, so the ROI is
+25% instead of a made up number.
+
 ## 0. Persistent rank history, so "hot" is real — DONE
 
 The momentum on a card used to fall back to a peer comparison whenever there
