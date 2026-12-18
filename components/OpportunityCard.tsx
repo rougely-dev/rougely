@@ -230,7 +230,11 @@ export function OpportunityCard({
                     product.supplierCompany || 'Chinese supplier'
                   } · ${money(product.wholesaleLow)}–${money(
                     product.wholesaleHigh,
-                  )}`
+                  )}${
+                    product.wholesaleLengthMetres
+                      ? ` for ${product.wholesaleLengthMetres} m`
+                      : ''
+                  }`
                 : 'No matching supplier quote yet — open the listing to source it'}
             </Text>
           </View>

@@ -4,7 +4,7 @@
  * Both the development scraper and the production server use this module, so
  * the caching and fallback behaviour stays identical in both places.
  */
-import { buildOpportunities } from './pipeline';
+import { buildOpportunities, QUOTE_VERSION } from './pipeline';
 import { beginUserSearch, endUserSearch } from './scrapeSlot';
 import { readStoredScrape, writeStoredScrape } from './scrapeStore';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -117,10 +117,38 @@ export async function writeCachedScrape(key: string, body: string) {
 /**
  * Cuts a stored scrape down to the number of listings that was asked for.
  */
+/**
+ * Removes the quotes that were worked out under older rules.
+ *
+ * The rules for matching a supplier quote to a listing changed, so a quote
+ * that came out of the old rules cannot be shown: it may be a quote for a
+ * different length of the same product, which is what produced the inflated
+ * ROI figures. The listing itself is kept, so the page is never empty, and
+ * the background refresh puts a real quote on it again.
+ */
+export function withoutStaleQuotes(parsed: {
+  opportunities?: { quoteVersion?: number }[];
+}): void {
+  if (!Array.isArray(parsed.opportunities)) return;
+  for (const item of parsed.opportunities) {
+    const version = item?.quoteVersion ?? 1;
+    if (version >= QUOTE_VERSION) continue;
+    const stale = item as {
+      wholesaleMatched?: boolean;
+      wholesaleLow?: number;
+      wholesaleHigh?: number;
+    };
+    stale.wholesaleMatched = false;
+    stale.wholesaleLow = 0;
+    stale.wholesaleHigh = 0;
+  }
+}
+
 function trimBody(body: string, limit: number) {
   try {
     const parsed = JSON.parse(body);
     if (!Array.isArray(parsed.opportunities)) return body;
+    withoutStaleQuotes(parsed);
     return JSON.stringify({
       ...parsed,
       opportunities: parsed.opportunities.slice(0, limit),
@@ -163,6 +191,7 @@ export async function getOpportunities(
     const stale = await readCachedScrape(cacheKey);
     if (!stale) return null;
     const parsed = JSON.parse(stale.body);
+    withoutStaleQuotes(parsed);
     return {
       ...parsed,
       opportunities: (parsed.opportunities ?? []).slice(0, query.limit),

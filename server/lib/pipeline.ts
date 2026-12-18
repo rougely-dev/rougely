@@ -21,8 +21,24 @@ import {
   appendHistory,
   readHistory,
 } from './rankHistory';
+import {
+  parseProductSpec,
+  parseOfferSpec,
+  normaliseQuoteToProduct,
+  specsConflict,
+  QuoteBasis,
+} from './specs';
 import { sleepWithin } from './deadline';
 import { userSearchActive } from './scrapeSlot';
+
+/**
+ * The version of the quote logic that produced a listing.
+ *
+ * When the matching rules change, a quote that was worked out under the old
+ * rules must not be shown again. The published snapshot carries the version,
+ * and the server drops the stale quotes when it restores it.
+ */
+export const QUOTE_VERSION = 2;
 
 export type Momentum = 'Rising' | 'Stable' | 'Falling';
 export type Competition = 'Low' | 'Medium' | 'High';
@@ -48,6 +64,19 @@ export type LiveOpportunity = {
   /** false when no supplier quote genuinely matched this listing */
   wholesaleMatched: boolean;
   wholesaleSource: string;
+  /**
+   * The length of the product the quote was compared on, in metres.
+   */
+  wholesaleLengthMetres: number | null;
+  /** The length the supplier's price was quoted for, in metres. */
+  wholesaleQuoteMetres: number | null;
+  /**
+   * How the quoted price was arrived at: as it was listed, for the very
+   * same length, or per metre.
+   */
+  wholesaleBasis: QuoteBasis;
+  /** The version of the quote rules that produced this quote. */
+  quoteVersion: number;
   monthlySales: number;
   monthlySalesEstimated: boolean;
   /** true when Amazon reported a bucket like "10K+" (a lower bound, not exact) */
@@ -199,74 +228,157 @@ function tokens(title: string): string[] {
 }
 
 /**
+ * A supplier offer that was scored against a listing.
+ *
+ * The price on it is the price for the listing's own length, so the quote
+ * can be compared with the retail price like for like.
+ */
+export type WholesaleCandidate = {
+  offer: WholesaleOffer;
+  score: number;
+  /** the quoted price for the length of the listing */
+  low: number;
+  high: number;
+  /** how the price was arrived at */
+  basis: QuoteBasis;
+  /** the length the supplier's price was quoted for, in metres */
+  quoteMetres: number | null;
+  /** the length of the listing, in metres */
+  productMetres: number | null;
+  /** true when the offer covers exactly the same length as the listing */
+  sameLength: boolean;
+};
+
+/**
  * Match an Amazon listing to the closest live wholesale quote by keyword
  * overlap. Every candidate is returned, ranked, so a plausible quote can be
  * chosen further down the list instead of being blocked by a cheaper but
  * clearly different product that happened to score highest.
+ *
+ * A quote only counts when it is the same product. The length, the voltage
+ * and the type of light have to agree, and the price is put on the listing's
+ * own length before it is compared. A 5 metre roll of LED strip is not a
+ * quote for a 100 foot strip, and treating it as one is what produced the
+ * four-figure ROI figures on the dashboard.
  */
 export function matchWholesale(
   offers: WholesaleOffer[],
   title: string,
-): { offer: WholesaleOffer | null; score: number; low: number; high: number; candidates: { offer: WholesaleOffer; score: number }[] } {
+): {
+  offer: WholesaleOffer | null;
+  score: number;
+  low: number;
+  high: number;
+  candidates: WholesaleCandidate[];
+} {
   if (!offers.length) {
     return { low: 0, high: 0, offer: null, score: 0, candidates: [] };
   }
   const productTokens = tokens(title);
-  const scored = offers
-    .map((offer) => {
-      const hay = offer.title.toLowerCase();
+  const productSpec = parseProductSpec(title);
+
+  const scored: WholesaleCandidate[] = [];
+  for (const offer of offers) {
+    const offerSpec = parseOfferSpec(offer.title, offer.moq);
+    /**
+     * The two products have to be the same kind of product.
+     */
+    if (specsConflict(productSpec, offerSpec)) continue;
+    /**
+     * The price has to be readable on the listing's own length. A supplier
+     * quotes either one piece or one metre, and both readings are tried so
+     * the one that survives the price check can be kept.
+     */
+    const prices = normaliseQuoteToProduct(
+      offerSpec,
+      offer.low,
+      offer.high,
+      productSpec,
+    );
+    if (!prices.length) continue;
+
+    const hay = offer.title.toLowerCase();
+    /**
+     * A quote from a product-type search is compared against the type
+     * phrase, because the phrase is what the supplier search was scoped to.
+     * Comparing it against the whole Amazon title would fail on wording
+     * differences ("Strip" vs "Light-Emission").
+     */
+    const isPhrase = Boolean(offer.specific && offer.phrase);
+    const source = isPhrase ? tokens(offer.phrase as string) : productTokens;
+    const sourceTokens = source.length ? source : productTokens;
+    let base = 0;
+    for (const token of sourceTokens) {
+      if (!hay.includes(token)) continue;
       /**
-       * A quote from a product-type search is compared against the type
-       * phrase, because the phrase is what the supplier search was scoped to.
-       * Comparing it against the whole Amazon title would fail on wording
-       * differences ("Strip" vs "Light-Emission").
+       * Generic product words carry less signal than specific ones, but
+       * only inside a broad keyword pool. A quote that was already scoped
+       * to this product type counts every word in full, because the phrase
+       * itself is the proof that the products match. Counting "feeder" and
+       * "bowl" at half weight meant a genuine slow feeder bowl never
+       * reached the matching threshold.
        */
-      const isPhrase = Boolean(offer.specific && offer.phrase);
-      const source = isPhrase ? tokens(offer.phrase as string) : productTokens;
-      const sourceTokens = source.length ? source : productTokens;
-      let base = 0;
-      for (const token of sourceTokens) {
-        if (!hay.includes(token)) continue;
-        /**
-         * Generic product words carry less signal than specific ones, but
-         * only inside a broad keyword pool. A quote that was already scoped
-         * to this product type counts every word in full, because the phrase
-         * itself is the proof that the products match. Counting "feeder" and
-         * "bowl" at half weight meant a genuine slow feeder bowl never
-         * reached the matching threshold.
-         */
-        base += isPhrase || !GENERIC_TOKENS.has(token) ? 1 : 0.5;
-      }
+      base += isPhrase || !GENERIC_TOKENS.has(token) ? 1 : 0.5;
+    }
+    /**
+     * A quote from a product-type search was already scoped to this kind of
+     * product, so it earns a bonus. The bonus needs two matching words
+     * though, not one.
+     *
+     * A single word is not enough on its own: a "sync tvs" search returns
+     * USB data sync cables, and a "tv backlight" search returns HDMI
+     * cables. Both share one word with the phrase while being a completely
+     * different product, and matching them would show a made up ROI for a
+     * product nobody would actually buy.
+     */
+    const baseScore = isPhrase && base >= 2 ? base + 1.5 : base;
+
+    for (const priced of prices) {
+      let score = baseScore;
       /**
-       * A quote from a product-type search was already scoped to this kind of
-       * product, so it earns a bonus. The bonus needs two matching words
-       * though, not one.
-       *
-       * A single word is not enough on its own: a "sync tvs" search returns
-       * USB data sync cables, and a "tv backlight" search returns HDMI
-       * cables. Both share one word with the phrase while being a completely
-       * different product, and matching them would show a made up ROI for a
-       * product nobody would actually buy.
+       * A quote for the very same length is the best possible quote, so it
+       * wins over a quote for a different length that happens to share more
+       * words.
        */
-      const score = isPhrase && base >= 2 ? base + 1.5 : base;
-      return { offer, score };
-    })
-    .sort((a, b) => b.score - a.score || a.offer.low - b.offer.low);
+      const sameLength =
+        priced.quoteMetres != null &&
+        priced.productMetres != null &&
+        Math.abs(priced.productMetres - priced.quoteMetres) <=
+          priced.productMetres * 0.1;
+      if (sameLength) score += 1;
+
+      scored.push({
+        offer,
+        score,
+        low: priced.low,
+        high: priced.high,
+        basis: priced.basis,
+        quoteMetres: priced.quoteMetres,
+        productMetres: priced.productMetres,
+        sameLength,
+      });
+    }
+  }
+
+  scored.sort((a, b) => b.score - a.score || a.low - b.low);
 
   const best = scored[0];
   if (!best || best.score === 0) {
-    const cheapest = [...offers].sort((a, b) => a.low - b.low)[0];
+    const cheapest = [...scored].sort((a, b) => a.low - b.low)[0];
+    if (!cheapest) {
+      return { low: 0, high: 0, offer: null, score: 0, candidates: [] };
+    }
     return {
       low: cheapest.low,
       high: cheapest.high,
-      offer: cheapest,
+      offer: cheapest.offer,
       score: 0,
       candidates: scored,
     };
   }
   return {
-    low: best.offer.low,
-    high: best.offer.high,
+    low: best.low,
+    high: best.high,
     offer: best.offer,
     score: best.score,
     candidates: scored,
@@ -279,22 +391,66 @@ export function matchWholesale(
  * band cannot be judged.
  */
 export function pickQuote(
-  candidates: { offer: WholesaleOffer; score: number }[],
+  candidates: WholesaleCandidate[],
   amazonPrice: number,
-): { offer: WholesaleOffer | null; score: number; low: number; high: number } {
-  if (!candidates.length) return { offer: null, score: 0, low: 0, high: 0 };
-  const plausible = candidates.filter((c) =>
-    isPlausibleQuote(
-      c.score,
-      c.offer.low,
-      amazonPrice,
-      c.offer.specific,
-      c.offer.high,
-    ),
-  );
-  if (!plausible.length) {
-    return { offer: null, score: 0, low: 0, high: 0 };
+): {
+  offer: WholesaleOffer | null;
+  score: number;
+  low: number;
+  high: number;
+  basis: QuoteBasis;
+  quoteMetres: number | null;
+  productMetres: number | null;
+} {
+  if (!candidates.length) {
+    return {
+      offer: null,
+      score: 0,
+      low: 0,
+      high: 0,
+      basis: 'listed',
+      quoteMetres: null,
+      productMetres: null,
+    };
   }
+  /**
+   * A supplier price can be read as the price of one piece or as the price
+   * of one metre, and both readings survive the price check now and then.
+   * The dearer one is kept, because the danger is a cost that came out too
+   * small and a ROI that came out too large.
+   */
+  const byOffer = new Map<string, WholesaleCandidate>();
+  for (const candidate of candidates) {
+    if (
+      !isPlausibleQuote(
+        candidate.score,
+        candidate.low,
+        amazonPrice,
+        candidate.offer.specific,
+        candidate.high,
+      )
+    ) {
+      continue;
+    }
+    const key = candidate.offer.url || candidate.offer.title;
+    const existing = byOffer.get(key);
+    if (!existing || candidate.low > existing.low) {
+      byOffer.set(key, candidate);
+    }
+  }
+  const plausible = [...byOffer.values()];
+  if (!plausible.length) {
+    return {
+      offer: null,
+      score: 0,
+      low: 0,
+      high: 0,
+      basis: 'listed',
+      quoteMetres: null,
+      productMetres: null,
+    };
+  }
+  plausible.sort((a, b) => b.score - a.score || a.low - b.low);
   /**
    * Use the closest-matching supplier quote. When several quotes tie on
    * keyword overlap, the median of that tie group is used so the range stays
@@ -303,8 +459,8 @@ export function pickQuote(
   const bestScore = plausible[0].score;
   const tied = plausible.filter((c) => c.score >= bestScore);
   const usePool = tied.length ? tied : [plausible[0]];
-  const lows = usePool.map((o) => o.offer.low).sort((a, b) => a - b);
-  const highs = usePool.map((o) => o.offer.high).sort((a, b) => a - b);
+  const lows = usePool.map((o) => o.low).sort((a, b) => a - b);
+  const highs = usePool.map((o) => o.high).sort((a, b) => a - b);
   const mid = Math.floor(usePool.length / 2);
   const low =
     usePool.length % 2 ? lows[mid] : (lows[mid - 1] + lows[mid]) / 2;
@@ -315,6 +471,9 @@ export function pickQuote(
     score: bestScore,
     low: Math.round(low * 100) / 100,
     high: Math.round(Math.min(high, amazonPrice) * 100) / 100,
+    basis: plausible[0].basis,
+    quoteMetres: plausible[0].quoteMetres,
+    productMetres: plausible[0].productMetres,
   };
 }
 
@@ -853,6 +1012,47 @@ export async function buildOpportunities(
     if (!phrases.length) continue;
     productPhrases.set(hit.asin, phrases);
   }
+
+  /**
+   * A supplier sells LED strip by the roll, so the length belongs in the
+   * search. "30m strip light" finds the 30 metre rolls, while a plain
+   * "strip light" search returns a 5 metre roll that has nothing to do with
+   * a 100 foot listing.
+   *
+   * Only the two most common lengths of the result set are looked up, so the
+   * supplier stays within its request budget.
+   */
+  const lengthCounts = new Map<number, number>();
+  for (const hit of organic) {
+    const title = details.get(hit.asin)?.title || hit.title;
+    const spec = parseProductSpec(title);
+    if (spec.lengthMetres == null) continue;
+    const metres = Math.round(spec.lengthMetres);
+    lengthCounts.set(metres, (lengthCounts.get(metres) ?? 0) + 1);
+  }
+  const wantedLengths = [...lengthCounts.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 2)
+    .map(([metres]) => metres);
+  if (wantedLengths.length) {
+    for (const hit of organic) {
+      const title = details.get(hit.asin)?.title || hit.title;
+      const spec = parseProductSpec(title);
+      if (spec.lengthMetres == null) continue;
+      const metres = Math.round(spec.lengthMetres);
+      if (!wantedLengths.includes(metres)) continue;
+      const existing = productPhrases.get(hit.asin) ?? [];
+      const base =
+        existing.find((entry) => entry.specific)?.phrase ?? existing[0]?.phrase;
+      if (!base) continue;
+      const phrase = `${metres}m ${base}`;
+      if (existing.some((entry) => entry.phrase === phrase)) continue;
+      productPhrases.set(
+        hit.asin,
+        [{ phrase, specific: true }, ...existing].slice(0, 4),
+      );
+    }
+  }
   /** Hard limit on extra lookups, so a search stays fast. */
   const maxPhraseLookups = 18;
   const fetchedPhrases = new Set<string>();
@@ -1014,6 +1214,11 @@ export async function buildOpportunities(
           : 'Stable';
 
     const title = detail?.title || hit.title;
+    /**
+     * The length of the listing, read out of its title. It is shown even
+     * when there is no quote, so the seller can see what the listing is.
+     */
+    const productSpec = parseProductSpec(title);
     const quote = quotes.get(hit.asin) ?? resolveQuote(hit.asin, title, price);
     const matchedPlausibly = quote.offer !== null;
     const wholesaleLow = quote.low;
@@ -1076,6 +1281,10 @@ export async function buildOpportunities(
       wholesaleHigh,
       wholesaleMatched: matchedPlausibly,
       wholesaleSource,
+      wholesaleLengthMetres: quote.productMetres ?? productSpec.lengthMetres,
+      wholesaleQuoteMetres: quote.quoteMetres,
+      wholesaleBasis: quote.basis,
+      quoteVersion: QUOTE_VERSION,
       monthlySales: units,
       monthlySalesEstimated: estimated,
       monthlySalesIsLowerBound: /\+/.test(
@@ -1105,6 +1314,7 @@ export async function buildOpportunities(
         detail?.boughtText ?? hit.boughtText,
         wholesaleLow,
         wholesaleHigh,
+        quote,
       ),
       sources: {
         amazon: `https://www.amazon.com/dp/${hit.asin}`,
@@ -1158,6 +1368,11 @@ function buildNotes(
   boughtText: string | null,
   quoteLow: number,
   quoteHigh: number,
+  quote: {
+    basis: QuoteBasis;
+    quoteMetres: number | null;
+    productMetres: number | null;
+  },
 ): string {
   const bits: string[] = [];
   if (detail?.bsr && detail.bsrCategory) {
@@ -1180,6 +1395,20 @@ function buildNotes(
         offer.company || 'a Chinese supplier'
       }${offer.moq ? ` (MOQ ${offer.moq})` : ''}.`,
     );
+    /**
+     * When the supplier sold a different length, the price was put on the
+     * length of this listing before the ROI was worked out. Saying so keeps
+     * the number honest and checkable.
+     */
+    if (
+      quote.productMetres != null &&
+      quote.quoteMetres != null &&
+      quote.basis !== 'same-length'
+    ) {
+      bits.push(
+        `The quote was priced per ${quote.quoteMetres} m and scaled to this listing's ${quote.productMetres} m.`,
+      );
+    }
   } else if (wholesaleCount > 0) {
     bits.push(
       `No verified wholesale quote matched this listing, so ROI is not calculated. ${wholesaleCount} live quotes were found for this keyword.`,

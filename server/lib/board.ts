@@ -8,10 +8,14 @@
  * and published incrementally: as soon as the first keyword has been scraped
  * its results are already on the board, and the rest are added as they land.
  */
-import { buildOpportunities } from './pipeline';
+import { buildOpportunities, QUOTE_VERSION } from './pipeline';
 import { waitForUserSearch } from './scrapeSlot';
 import { isRateLimited, rateLimitRemainingMs, requestAllowanceSpent } from './session';
-import { readCachedScrape, writeCachedScrape } from './live';
+import {
+  readCachedScrape,
+  writeCachedScrape,
+  withoutStaleQuotes,
+} from './live';
 import { readRemoteBoard } from './snapshot';
 import { runInBackground } from './workContext';
 import { pruneHistory } from './rankHistory';
@@ -62,6 +66,11 @@ function parseOpportunities(body: string): BoardOpportunity[] {
   try {
     const parsed = JSON.parse(body);
     if (!Array.isArray(parsed?.opportunities)) return [];
+    /**
+     * A cached scrape from before the quote rules changed may hold quotes
+     * that were matched to the wrong length, so they are dropped here.
+     */
+    withoutStaleQuotes(parsed);
     return parsed.opportunities as BoardOpportunity[];
   } catch {
     return [];
@@ -286,6 +295,12 @@ async function buildBoard() {
    */
   const previous =
     snapshot ?? readDisk() ?? (await readDatabase()) ?? (await readPublished());
+  /**
+   * A board that was stored before the quote rules changed may still hold
+   * quotes that were matched to the wrong length. Those quotes are dropped,
+   * so the board never shows a return that came out of the old rules.
+   */
+  if (previous) withoutStaleQuotes({ opportunities: previous.opportunities });
   /**
    * The niches that were refreshed successfully on this pass. A niche that
    * could not be refreshed keeps the listings it had on the previous board,
@@ -609,11 +624,30 @@ export async function boardStorage(): Promise<{
  *
  * The board is on screen immediately after a deploy, without waiting for a
  * fresh scrape and without needing a database connection string.
+ *
+ * A quote that was worked out under older rules is dropped rather than shown.
+ * The quote rules changed when the supplier quotes had to match the length of
+ * the listing, and a quote from before that change is not trustworthy: it can
+ * be a quote for a 5 metre roll attached to a 100 foot listing, which is what
+ * produced the inflated ROI figures. The listing itself is kept, so the board
+ * is never empty, but it shows no ROI until the rebuild refreshes it.
  */
 export function restorePublishedBoard(board: BoardSnapshot): void {
   if (!board?.opportunities?.length) return;
-  snapshot = board;
-  writeDisk(board);
+  const opportunities = board.opportunities.map((item) => {
+    const version = (item as { quoteVersion?: number }).quoteVersion ?? 1;
+    if (version >= QUOTE_VERSION) return item;
+    return {
+      ...item,
+      wholesaleMatched: false,
+      wholesaleLow: 0,
+      wholesaleHigh: 0,
+      wholesaleBasis: 'listed' as const,
+    };
+  });
+  const restored: BoardSnapshot = { ...board, opportunities };
+  snapshot = restored;
+  writeDisk(restored);
 }
 
 /**

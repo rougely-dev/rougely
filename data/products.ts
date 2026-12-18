@@ -26,6 +26,12 @@ export type Product = {
   /** false when no supplier quote genuinely matched this listing */
   wholesaleMatched: boolean;
   wholesaleSource: string;
+  /** the length of the product the quote was compared on, in metres */
+  wholesaleLengthMetres?: number | null;
+  /** the length the supplier's price was quoted for, in metres */
+  wholesaleQuoteMetres?: number | null;
+  /** how the quoted price was arrived at */
+  wholesaleBasis?: 'listed' | 'same-length' | 'per-metre';
   /** estimated monthly units sold on Amazon */
   monthlySales: number;
   /** true when volume came from the BSR curve instead of "bought in past month" */

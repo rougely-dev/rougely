@@ -384,7 +384,26 @@ export default function ProductDetailScreen() {
                   {product.weightKnown ? `${product.weightKg} kg` : 'n/a'}
                 </Text>
               </View>
+              {product.wholesaleLengthMetres ? (
+                <View style={{ gap: 2 }}>
+                  <Text style={{ ...type.overline, color: colors.textMuted }}>
+                    LENGTH PRICED
+                  </Text>
+                  <Text style={{ ...type.section, fontWeight: '800', color: colors.text }}>
+                    {product.wholesaleLengthMetres} m
+                  </Text>
+                </View>
+              ) : null}
             </View>
+            {product.wholesaleLengthMetres &&
+            product.wholesaleQuoteMetres != null &&
+            product.wholesaleBasis !== 'same-length' ? (
+              <Text style={{ color: colors.textMuted, ...type.small }}>
+                The supplier sells {product.wholesaleQuoteMetres} m at a time, so
+                the price was put on this listing's {product.wholesaleLengthMetres}{' '}
+                m before the ROI was worked out.
+              </Text>
+            ) : null}
             <View style={{ flexDirection: 'row', gap: space.sm, flexWrap: 'wrap' }}>
               <Button
                 label="Open matched supplier quote"
